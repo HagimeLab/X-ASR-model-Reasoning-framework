@@ -1,4 +1,4 @@
-# 实验索引（24 轮）
+# 实验索引（25 轮）
 
 本文件是 `docs/EXPERIMENTS_FULL.md`（原 README，135KB）的**索引与结论摘要**。
 全文保留每一次判决的原始数据、复现命令和踩坑记录；这里只回答三个问题：
@@ -50,6 +50,7 @@
 | 工程 | App 数据管线，11-22 | 段间空等 6.5s | **采纳** | 段间归零，省 50~68s/集 |
 | 工程 | 长跑衰减，11-23 | rtf 0.28→0.55 | **修复** | 线程竞争；稳定 0.137~0.195，2.4× |
 | 复核 | combo vs combo_ly，11-23 | 端到端差异 | **无** | 逐位相同；配对差中位 +1.3%（噪声内） |
+| 归因 | 框架胶水称重，11-24 | 框架层还有多少加速空间 | **结论** | Rust 胶水 0.5~0.8% encode；端到端上限 1.11×；与 sherpa 同构 |
 
 ---
 
@@ -108,4 +109,4 @@
 
 ---
 
-完整数据、命令与踩坑见 [`EXPERIMENTS_FULL.md`](./EXPERIMENTS_FULL.md)。模型包与算子对应关系见 [`MODELS.md`](./MODELS.md)，验收口径见 [`ACCEPTANCE.md`](./ACCEPTANCE.md)。
+完整数据、命令与踩坑见 [`EXPERIMENTS_FULL.md`](./EXPERIMENTS_FULL.md)。模型包与算子对应关系见 [`MODELS.md`](./MODELS.md)，验收口径见 [`ACCEPTANCE.md`](./ACCEPTANCE.md)，框架层归属分析见 [`PERF_BOUNDARY.md`](./PERF_BOUNDARY.md)。

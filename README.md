@@ -165,7 +165,7 @@ crates/xasr-core/      fbank/encoder/transducer/stream/srt/wav/device
 crates/xasr-cli/       CLI 与 examples 探针
 crates/xasr-jni/       Android JNI
 tools/                 实验脚本（图手术/量化/评测/画像）
-docs/                  EXPERIMENTS / MODELS / ACCEPTANCE / ROADMAP / RELEASES
+docs/                  EXPERIMENTS / PERF_BOUNDARY / MODELS / ACCEPTANCE / ROADMAP / RELEASES
 scripts/               setup-env / ci / parity / models_manifest
 models_1920*/          模型包（不进 git）
 ```
@@ -186,8 +186,9 @@ models_1920*/          模型包（不进 git）
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/EXPERIMENTS.md`](./docs/EXPERIMENTS.md) | 24 轮实验总账、已证伪路线、七条经验 |
+| [`docs/EXPERIMENTS.md`](./docs/EXPERIMENTS.md) | 25 轮实验总账、已证伪路线、七条经验 |
 | [`docs/EXPERIMENTS_FULL.md`](./docs/EXPERIMENTS_FULL.md) | 原始全文（含命令、数据、踩坑） |
+| [`docs/PERF_BOUNDARY.md`](./docs/PERF_BOUNDARY.md) | 框架层加速空间实测：Rust 胶水占比、Amdahl 上限、与 sherpa 的同构分析 |
 | [`docs/MODELS.md`](./docs/MODELS.md) | 包清单、SHA256、算子与挂载要求 |
 | [`docs/ACCEPTANCE.md`](./docs/ACCEPTANCE.md) | 四层验收、测量规范、报告格式 |
 | [`docs/ROADMAP.md`](./docs/ROADMAP.md) | P0 发版闭环、P1 验收/设备矩阵、决策记录 |
