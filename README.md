@@ -28,7 +28,7 @@ X-ASR（Zipformer-Transducer，5000 词表、带标点）的完整离线字幕�
 | 模型加载 | 3.5s | 3.3s |
 
 关键事实：**加速来自模型导出与量化策略，不来自“用 Rust 重写框架”**。
-同模型下 Rust 与 sherpa-onnx 差距 ≤2%；1920ms 大 chunk、MatMul-int8/Conv-fp32、onnxsim 才是 9.4× 的来源。
+同模型下 Rust 与 sherpa-onnx 差距 ≤2%；1920ms 大 chunk、MatMul-int8/Conv-fp32、onnxsim 才是 60s encode 口径 9.4× 的来源；整片与端到端口径见 [`docs/PERF_BOUNDARY.md`](./docs/PERF_BOUNDARY.md) 附录。
 
 ---
 
