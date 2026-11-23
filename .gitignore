@@ -1,0 +1,37 @@
+# ---- build output ----
+/target/
+# MinGW ld 无法处理中文路径，实际产物在 C:/xasr-target（仓库外）
+C:/xasr-target/
+
+# ---- model weights / packages (体积大，走清单而非 git) ----
+models_1920/
+models_1920_int8/
+models_1920_int8_swoosh_combo/
+models_1920_int8_swoosh_combo_ly/
+*.onnx
+*.onnx.data
+*.pt
+*.pth
+*.safetensors
+*.bin
+*.pcm
+*.wav
+
+# ---- 实验中间产物 ----
+work_kernel/models/
+work_kernel/calib/
+out/
+*.zip
+*.apk
+*.so
+*.dll
+
+# ---- python ----
+__pycache__/
+*.pyc
+.venv/
+
+# ---- 日志与临时 ----
+*.log
+*.tmp
+*.bak

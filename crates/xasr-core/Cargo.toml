@@ -1,0 +1,11 @@
+[package]
+name = "xasr-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ort.workspace = true
+anyhow.workspace = true
+realfft.workspace = true
+hound.workspace = true
