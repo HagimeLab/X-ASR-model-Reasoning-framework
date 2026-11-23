@@ -63,7 +63,10 @@ impl CtxNgram {
     pub fn load(path: &Path, latin_ids: &[i32], en_lift: f32) -> Result<Self> {
         let buf = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
         if buf.len() < 16 || &buf[0..4] != MAGIC {
-            bail!("{}: 不是 XNG1 格式（先跑 tools/export_ctx_ngram.py）", path.display());
+            bail!(
+                "{}: 不是 XNG1 格式（先跑 tools/export_ctx_ngram.py）",
+                path.display()
+            );
         }
         let mut off = 4usize;
         let vocab_size = read_u32(&buf, &mut off) as i32;

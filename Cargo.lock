@@ -532,6 +532,7 @@ dependencies = [
  "hound",
  "ort",
  "realfft",
+ "xasr-kernels",
 ]
 
 [[package]]
@@ -543,6 +544,13 @@ dependencies = [
  "once_cell",
  "ort",
  "xasr-core",
+]
+
+[[package]]
+name = "xasr-kernels"
+version = "0.1.0"
+dependencies = [
+ "ort",
 ]
 
 [[package]]

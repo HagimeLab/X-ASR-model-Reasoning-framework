@@ -51,15 +51,30 @@ fn analyze(out: &[i64], s: &[i64], ptr: *const f32) -> Option<Operand> {
         return None;
     }
     if s.iter().product::<i64>() == 1 {
-        return Some(Operand { ptr, mode: 1, div: 1, period: 1 });
+        return Some(Operand {
+            ptr,
+            mode: 1,
+            div: 1,
+            period: 1,
+        });
     }
     if s == out {
-        return Some(Operand { ptr, mode: 0, div: 1, period: 1 });
+        return Some(Operand {
+            ptr,
+            mode: 0,
+            div: 1,
+            period: 1,
+        });
     }
     let off = r - k;
     // 后缀同布局：operand 形状 == out 的尾部 k 维，且前缀全 1 → flat 布局完全一致，contig。
     if s == &out[off..] && out[..off].iter().product::<i64>() == 1 {
-        return Some(Operand { ptr, mode: 0, div: 1, period: 1 });
+        return Some(Operand {
+            ptr,
+            mode: 0,
+            div: 1,
+            period: 1,
+        });
     }
     let mut nonone = None;
     for j in 0..k {
@@ -76,15 +91,30 @@ fn analyze(out: &[i64], s: &[i64], ptr: *const f32) -> Option<Operand> {
         nonone = Some(off + j);
     }
     match nonone {
-        None => Some(Operand { ptr, mode: 1, div: 1, period: 1 }),
+        None => Some(Operand {
+            ptr,
+            mode: 1,
+            div: 1,
+            period: 1,
+        }),
         Some(j) => {
             let period = out[j] as usize;
             let div: usize = out[j + 1..].iter().map(|&d| d as usize).product();
             if div == 1 {
                 // 前缀全 1（上面已保证）→ flat 长度 == period，idx = gi % period。
-                Some(Operand { ptr, mode: 2, div: 1, period })
+                Some(Operand {
+                    ptr,
+                    mode: 2,
+                    div: 1,
+                    period,
+                })
             } else {
-                Some(Operand { ptr, mode: 3, div, period })
+                Some(Operand {
+                    ptr,
+                    mode: 3,
+                    div,
+                    period,
+                })
             }
         }
     }
@@ -213,7 +243,10 @@ impl Operator for EwChainOp {
         Ok(())
     }
 
-    fn create_kernel<'attr>(&self, kctx: &KernelContext<'attr>) -> ort::error::Result<Self::Kernel<'attr>> {
+    fn create_kernel<'attr>(
+        &self,
+        kctx: &KernelContext<'attr>,
+    ) -> ort::error::Result<Self::Kernel<'attr>> {
         let prog_raw: Vec<i64> = kctx
             .get::<Vec<i64>>("prog")
             .ok_or_else(|| ort::Error::new("ElementwiseChain: missing prog"))?;
@@ -234,12 +267,19 @@ impl Operator for EwChainOp {
             let mut nout = 0usize;
             let mut operands: Vec<Operand> = Vec::with_capacity(nin + consts.len());
             for i in 0..nin {
-                let v = ctx.input(i)?.ok_or_else(|| ort::Error::new("ElementwiseChain: input"))?;
+                let v = ctx
+                    .input(i)?
+                    .ok_or_else(|| ort::Error::new("ElementwiseChain: input"))?;
                 let (sh, d) = v.try_extract_tensor::<f32>()?;
                 if i == 0 {
                     shape0 = sh.to_vec();
                     nout = d.len();
-                    operands.push(Operand { ptr: d.as_ptr(), mode: 0, div: 1, period: 1 });
+                    operands.push(Operand {
+                        ptr: d.as_ptr(),
+                        mode: 0,
+                        div: 1,
+                        period: 1,
+                    });
                 } else {
                     let op = analyze(&shape0, sh, d.as_ptr()).ok_or_else(|| {
                         ort::Error::new(format!("ElementwiseChain: input {i} shape {sh:?} not broadcastable to {shape0:?}"))
@@ -248,13 +288,22 @@ impl Operator for EwChainOp {
                 }
             }
             for c in &consts {
-                operands.push(Operand { ptr: c as *const f32, mode: 1, div: 1, period: 1 });
+                operands.push(Operand {
+                    ptr: c as *const f32,
+                    mode: 1,
+                    div: 1,
+                    period: 1,
+                });
             }
             let mut prog = Vec::with_capacity(prog_raw.len());
             for s in 0..nsteps {
                 let op = prog_raw[2 * s];
                 let src = prog_raw[2 * s + 1];
-                let mapped = if src < 0 { (nin as i64) + (-src - 1) } else { src };
+                let mapped = if src < 0 {
+                    (nin as i64) + (-src - 1)
+                } else {
+                    src
+                };
                 prog.push(op);
                 prog.push(mapped);
             }

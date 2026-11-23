@@ -55,16 +55,18 @@ pub fn tokens_to_cues(tokens: &[Token]) -> Vec<Cue> {
     };
 
     for tok in tokens {
-        if current.is_empty() {
-            if tok.text.trim().is_empty() {
-                continue;
-            }
+        if current.is_empty() && tok.text.trim().is_empty() {
+            continue;
         }
         current.push(tok);
         chars += tok.text.chars().filter(|c| !c.is_whitespace()).count();
         let last = tok.text.chars().last().unwrap_or(' ');
         let span = tok.end - current[0].start;
-        if is_break_punct(last) || (is_soft_punct(last) && chars >= 12) || span >= MAX_SEC || chars >= MAX_CHARS {
+        if is_break_punct(last)
+            || (is_soft_punct(last) && chars >= 12)
+            || span >= MAX_SEC
+            || chars >= MAX_CHARS
+        {
             flush(&mut current, &mut chars, &mut cues);
         }
     }
@@ -74,7 +76,11 @@ pub fn tokens_to_cues(tokens: &[Token]) -> Vec<Cue> {
     let mut out: Vec<Cue> = cues
         .into_iter()
         .map(|mut c| {
-            c.text = c.text.trim_matches(|ch: char| is_break_punct(ch) || is_soft_punct(ch)).trim().to_string();
+            c.text = c
+                .text
+                .trim_matches(|ch: char| is_break_punct(ch) || is_soft_punct(ch))
+                .trim()
+                .to_string();
             c
         })
         .filter(|c| !c.text.is_empty())

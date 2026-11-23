@@ -50,16 +50,27 @@ fn main() -> Result<()> {
     let deadline = Duration::from_millis(cancel_ms);
     let res = sess.build_track_cb(&audio.samples, 18, |done, total| {
         if t.elapsed() >= deadline {
-            println!("callback cancel at done={done}/{total} elapsed={}ms", t.elapsed().as_millis());
+            println!(
+                "callback cancel at done={done}/{total} elapsed={}ms",
+                t.elapsed().as_millis()
+            );
             false
         } else {
             true
         }
     });
     match res {
-        Ok(v) => println!("NOT-CANCELED segs={} elapsed={}ms", v.len(), t.elapsed().as_millis()),
+        Ok(v) => println!(
+            "NOT-CANCELED segs={} elapsed={}ms",
+            v.len(),
+            t.elapsed().as_millis()
+        ),
         Err(e) if e.downcast_ref::<TrackCanceled>().is_some() => {
-            println!("CANCELED elapsed={}ms limit={}ms", t.elapsed().as_millis(), cancel_ms)
+            println!(
+                "CANCELED elapsed={}ms limit={}ms",
+                t.elapsed().as_millis(),
+                cancel_ms
+            )
         }
         Err(e) => return Err(e),
     }

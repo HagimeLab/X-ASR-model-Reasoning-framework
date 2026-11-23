@@ -128,14 +128,24 @@ fn main() {
             let sink = unsafe { sdot_loop(iters) };
             let dt = t.elapsed().as_secs_f64();
             let macs = iters as f64 * 16.0 * 16.0; // 16 累加器 × 16 MAC/条
-            println!("sdot   {:.2} GMAC/s  ({:.3}s, sink={})", macs / dt / 1e9, dt, sink);
+            println!(
+                "sdot   {:.2} GMAC/s  ({:.3}s, sink={})",
+                macs / dt / 1e9,
+                dt,
+                sink
+            );
         }
         unsafe { fmla_loop(1_000_000) };
         let t = Instant::now();
         let sink = unsafe { fmla_loop(iters) };
         let dt = t.elapsed().as_secs_f64();
         let macs = iters as f64 * 16.0 * 4.0; // 16 累加器 × 4 MAC/条
-        println!("fmla   {:.2} GMAC/s  ({:.3}s, sink={})", macs / dt / 1e9, dt, sink);
+        println!(
+            "fmla   {:.2} GMAC/s  ({:.3}s, sink={})",
+            macs / dt / 1e9,
+            dt,
+            sink
+        );
     }
     #[cfg(not(target_arch = "aarch64"))]
     println!("neon_bench 只能在 aarch64 上跑");

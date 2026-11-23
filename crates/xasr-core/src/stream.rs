@@ -95,7 +95,7 @@ impl StreamSession {
     /// 收尾：补足静音把最后不足一窗的部分跑完。
     pub fn finish(&mut self) -> Result<String> {
         let pad = self.encoder.window() * 160 + 16000;
-        self.samples.extend(std::iter::repeat(0.0f32).take(pad));
+        self.samples.extend(std::iter::repeat_n(0.0f32, pad));
         self.samples_total += pad;
         self.advance()?;
         Ok(self.current_text())
@@ -208,9 +208,12 @@ impl StreamSession {
         // 1) 计算所有窗口完整的 fbank 帧
         let max_frame = self.fbank.num_frames(self.samples_total);
         if max_frame > self.fbank_frames {
-            let (first_ok, count, feat) =
-                self.fbank
-                    .compute_range(&self.samples, self.sample_base as isize, self.fbank_frames, max_frame);
+            let (first_ok, count, feat) = self.fbank.compute_range(
+                &self.samples,
+                self.sample_base as isize,
+                self.fbank_frames,
+                max_frame,
+            );
             if count > 0 {
                 debug_assert_eq!(first_ok, self.fbank_frames);
                 self.feat.extend_from_slice(&feat);

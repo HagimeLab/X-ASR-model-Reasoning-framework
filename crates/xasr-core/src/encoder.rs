@@ -56,7 +56,7 @@ pub fn open_session_profiled(
         .with_profiling(profile_prefix)
         .map_err(oe)?
         // 融合模型用到 com.xasr 自定义算子域，profiling 会话同样要注册，否则加载失败。
-        .with_operators(crate::swoosh::xasr_op_domain().map_err(oe)?)
+        .with_operators(crate::xasr_op_domain().map_err(oe)?)
         .map_err(oe)?;
     builder.commit_from_file(path).map_err(oe)
 }
@@ -87,7 +87,7 @@ pub fn open_session_tuned(
         .map_err(oe)?
         // 注册 com.xasr 自定义算子域（SwooshR 融合核）。基线模型不引用该域，
         // 注册无副作用；融合模型（enc_fused）的 SwooshR 节点由此核执行。
-        .with_operators(crate::swoosh::xasr_op_domain().map_err(oe)?)
+        .with_operators(crate::xasr_op_domain().map_err(oe)?)
         .map_err(oe)?;
     match ep {
         EpKind::Cpu => {}
@@ -106,7 +106,9 @@ pub fn open_session_tuned(
         }
         EpKind::NnapiNoCpu => {
             builder = builder
-                .with_execution_providers([ort::ep::NNAPI::default().with_disable_cpu(true).build()])
+                .with_execution_providers([ort::ep::NNAPI::default()
+                    .with_disable_cpu(true)
+                    .build()])
                 .map_err(oe)?;
         }
     }

@@ -9,3 +9,12 @@ ort.workspace = true
 anyhow.workspace = true
 realfft.workspace = true
 hound.workspace = true
+xasr-kernels = { path = "../xasr-kernels", default-features = false }
+
+[features]
+# 与 xasr-kernels 一一对应的透传开关：裁剪生产包时关掉未使用的算子。
+default = ["swoosh", "layout", "ewchain", "qgemm"]
+swoosh = ["xasr-kernels/swoosh"]
+layout = ["xasr-kernels/layout"]
+ewchain = ["xasr-kernels/ewchain"]
+qgemm = ["xasr-kernels/qgemm"]

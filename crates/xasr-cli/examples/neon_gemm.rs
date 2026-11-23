@@ -31,7 +31,16 @@ fn pack_b(bt: &[i8], n: usize, k: usize) -> Vec<i8> {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "dotprod")]
-unsafe fn gemm_4x16(a: &[u8], bp: &[i8], c: &mut [f32], m: usize, k: usize, n: usize, scale: f32, nblk: usize) {
+unsafe fn gemm_4x16(
+    a: &[u8],
+    bp: &[i8],
+    c: &mut [f32],
+    m: usize,
+    k: usize,
+    n: usize,
+    scale: f32,
+    nblk: usize,
+) {
     use std::arch::aarch64::*;
     let vscale = vdupq_n_f32(scale);
     let kblocks = k / 4;
@@ -92,11 +101,16 @@ fn main() {
     let n = args.get(2).copied().filter(|&v| v > 0).unwrap_or(1536);
     let iters = args.get(3).copied().filter(|&v| v > 0).unwrap_or(2000);
     let nblk = args.get(4).copied().filter(|&v| v > 0).unwrap_or(256);
-    assert!(k % 4 == 0 && n % 16 == 0 && m % 4 == 0, "M%4==0 K%4==0 N%16==0");
+    assert!(
+        k % 4 == 0 && n % 16 == 0 && m % 4 == 0,
+        "M%4==0 K%4==0 N%16==0"
+    );
     // 探针 A 取值 0..127：SDOT 按有符号解释字节，真实 u8s8 内核需 +128 零点校正
     // （pack 期预计算 B 列和，每 tile 一次向量加），此处限幅避开校正、不影响吞吐测量。
     let a: Vec<u8> = (0..m * k).map(|i| ((i * 37) % 128) as u8).collect();
-    let bt: Vec<i8> = (0..n * k).map(|i| (((i * 53) % 251) as i32 - 125) as i8).collect();
+    let bt: Vec<i8> = (0..n * k)
+        .map(|i| (((i * 53) % 251) as i32 - 125) as i8)
+        .collect();
     let bp = pack_b(&bt, n, k); // 打包在计时外
     let mut c = vec![0.0f32; m * n];
     let scale = 0.001f32;
@@ -109,7 +123,10 @@ fn main() {
         }
         let want = s as f32 * scale;
         let got = c[mi * n + ni];
-        assert!((want - got).abs() < 1e-3 * want.abs().max(1.0), "mismatch {want} {got}");
+        assert!(
+            (want - got).abs() < 1e-3 * want.abs().max(1.0),
+            "mismatch {want} {got}"
+        );
     }
     let t = Instant::now();
     for _ in 0..iters {
@@ -118,8 +135,12 @@ fn main() {
     let dt = t.elapsed().as_secs_f64();
     let macs = (m * k * n) as f64 * iters as f64;
     println!("shape {m}x{k}x{n} nblk={nblk} iters={iters}");
-    println!("sdot-gemm  {:.2} GMAC/s  ({:.3}s, {:.3} ms/call)",
-             macs / dt / 1e9, dt, dt / iters as f64 * 1000.0);
+    println!(
+        "sdot-gemm  {:.2} GMAC/s  ({:.3}s, {:.3} ms/call)",
+        macs / dt / 1e9,
+        dt,
+        dt / iters as f64 * 1000.0
+    );
 }
 
 #[cfg(not(target_arch = "aarch64"))]

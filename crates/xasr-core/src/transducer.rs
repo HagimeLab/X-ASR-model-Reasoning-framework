@@ -237,7 +237,12 @@ impl Transducer {
 
     /// 批量 joiner：一次 ORT 调用算 `n` 帧（共用同一个 decoder 状态）。
     /// 输入零拷贝借给 ORT，decoder 状态复制缓冲复用；返回 n × vocab 的 logits。
-    pub(crate) fn joiner_logits_batch(&mut self, frames: &[f32], n: usize, dec: &[f32]) -> Result<Vec<f32>> {
+    pub(crate) fn joiner_logits_batch(
+        &mut self,
+        frames: &[f32],
+        n: usize,
+        dec: &[f32],
+    ) -> Result<Vec<f32>> {
         let enc_t = TensorRef::from_array_view(([n as i64, (frames.len() / n) as i64], frames))
             .map_err(oe)?;
         self.dec_scratch.clear();
@@ -245,8 +250,9 @@ impl Transducer {
         for _ in 0..n {
             self.dec_scratch.extend_from_slice(dec);
         }
-        let dec_t = TensorRef::from_array_view(([n as i64, dec.len() as i64], self.dec_scratch.as_slice()))
-            .map_err(oe)?;
+        let dec_t =
+            TensorRef::from_array_view(([n as i64, dec.len() as i64], self.dec_scratch.as_slice()))
+                .map_err(oe)?;
         let outputs = self
             .join
             .run(ort::inputs!["encoder_out" => enc_t, "decoder_out" => dec_t])
@@ -271,7 +277,12 @@ impl Transducer {
         blank_bonus: f32,
     ) -> Result<Vec<DecodedToken>> {
         if enc.len() != frames * enc_dim {
-            bail!("encoder 输出长度 {} 与 {}×{} 不符", enc.len(), frames, enc_dim);
+            bail!(
+                "encoder 输出长度 {} 与 {}×{} 不符",
+                enc.len(),
+                frames,
+                enc_dim
+            );
         }
         let use_ctx = ctx.is_some() && lam > 0.0;
         let mut hyp: Vec<i64> = vec![0; self.context_size];
@@ -382,7 +393,10 @@ impl Transducer {
                 hyp.push(best as i64);
                 let y = &hyp[hyp.len() - self.context_size..];
                 dec = self.decoder_out(y)?;
-                out.push(DecodedToken { id: best, frame: frame_idx });
+                out.push(DecodedToken {
+                    id: best,
+                    frame: frame_idx,
+                });
                 // decoder 状态变了，剩余批次全部作废
                 batch_n = 0;
                 batch_pos = 0;
@@ -492,7 +506,10 @@ impl GreedyState {
                     self.hyp.push(best as i64);
                     let y = &self.hyp[self.hyp.len() - tr.context_size..];
                     self.dec = tr.decoder_out(y)?;
-                    self.tokens.push(DecodedToken { id: best, frame: frame_base + t + j });
+                    self.tokens.push(DecodedToken {
+                        id: best,
+                        frame: frame_base + t + j,
+                    });
                     consumed = j + 1;
                     break;
                 }
@@ -503,7 +520,6 @@ impl GreedyState {
     }
 }
 
-
 pub fn model_file(dir: &Path, stem: &str, exts: &[&str]) -> Result<std::path::PathBuf> {
     let exact = dir.join(format!("{stem}.onnx"));
     if exact.exists() {
@@ -512,7 +528,11 @@ pub fn model_file(dir: &Path, stem: &str, exts: &[&str]) -> Result<std::path::Pa
     let mut best: Option<std::path::PathBuf> = None;
     for entry in std::fs::read_dir(dir).with_context(|| format!("read dir {}", dir.display()))? {
         let path = entry?.path();
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         if !name.starts_with(stem) || !name.ends_with(".onnx") {
             continue;
         }

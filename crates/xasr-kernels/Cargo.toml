@@ -1,0 +1,17 @@
+[package]
+name = "xasr-kernels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "com.xasr 自定义算子集合：Swoosh 融合、布局链、元素级链、QGemm"
+
+[dependencies]
+ort = { workspace = true }
+
+[features]
+# 关闭某个 feature 即可把对应算子排除出算子域与二进制（生产裁剪用）。
+default = ["swoosh", "layout", "ewchain", "qgemm"]
+swoosh = []
+layout = []
+ewchain = []
+qgemm = []

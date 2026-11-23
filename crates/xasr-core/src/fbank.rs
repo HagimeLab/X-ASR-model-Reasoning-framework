@@ -63,8 +63,10 @@ fn reflect_index(i: isize, len: usize) -> usize {
 
 impl KaldiFbank {
     pub fn new(config: FbankConfig) -> Self {
-        let frame_length = (config.sample_rate as f64 * config.frame_length_ms / 1000.0).round() as usize;
-        let frame_shift = (config.sample_rate as f64 * config.frame_shift_ms / 1000.0).round() as usize;
+        let frame_length =
+            (config.sample_rate as f64 * config.frame_length_ms / 1000.0).round() as usize;
+        let frame_shift =
+            (config.sample_rate as f64 * config.frame_shift_ms / 1000.0).round() as usize;
         let padded = (frame_length - 1).next_power_of_two();
         let n = frame_length as f64;
         let window: Vec<f64> = (0..frame_length)
@@ -79,7 +81,11 @@ impl KaldiFbank {
             .map(|m| {
                 let row = &mel[m * num_fft_bins..(m + 1) * num_fft_bins];
                 let start = row.iter().position(|&v| v != 0.0).unwrap_or(num_fft_bins);
-                let end = row.iter().rposition(|&v| v != 0.0).map(|i| i + 1).unwrap_or(start);
+                let end = row
+                    .iter()
+                    .rposition(|&v| v != 0.0)
+                    .map(|i| i + 1)
+                    .unwrap_or(start);
                 (start, end)
             })
             .collect();
@@ -107,7 +113,9 @@ impl KaldiFbank {
         let lo = hz2mel(config.low_freq);
         let hi = hz2mel(high);
         let step = (hi - lo) / (config.num_bins as f64 + 1.0);
-        let centers: Vec<f64> = (0..config.num_bins + 2).map(|i| lo + i as f64 * step).collect();
+        let centers: Vec<f64> = (0..config.num_bins + 2)
+            .map(|i| lo + i as f64 * step)
+            .collect();
         let mut mat = vec![0.0f64; config.num_bins * num_fft_bins];
         for m in 0..config.num_bins {
             let (left, center, right) = (centers[m], centers[m + 1], centers[m + 2]);
@@ -145,7 +153,13 @@ impl KaldiFbank {
     /// 只有当某帧的整个窗口 `[i*160-120, i*160+80)` 都落在 `samples` 内时才计算，
     /// 否则跳过（返回的帧从第一个完整窗口开始）。这样**内部帧与整段 `compute()`
     /// 逐位一致**——reflect 只影响整段音频的真正首尾，流式时首尾用调用方补的静音兜住。
-    pub fn compute_range(&self, samples: &[f32], base: isize, from_frame: usize, to_frame: usize) -> (usize, usize, Vec<f32>) {
+    pub fn compute_range(
+        &self,
+        samples: &[f32],
+        base: isize,
+        from_frame: usize,
+        to_frame: usize,
+    ) -> (usize, usize, Vec<f32>) {
         let num_bins = self.config.num_bins;
         let num_fft_bins = self.padded / 2 + 1;
         let half = (self.frame_length / 2) as isize;
@@ -225,9 +239,7 @@ impl KaldiFbank {
         let get = |idx: usize| -> f64 {
             // idx 是 padded 缓冲的下标
             let i = idx as isize - need_left as isize;
-            let s = if i < 0 {
-                reflect_index(i, src_len)
-            } else if i as usize >= src_len {
+            let s = if i < 0 || i as usize >= src_len {
                 reflect_index(i, src_len)
             } else {
                 i as usize

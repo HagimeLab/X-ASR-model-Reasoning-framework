@@ -127,7 +127,11 @@ pub fn layout_run(
             }
             let op = oflat * inner - base;
             unsafe {
-                std::ptr::copy_nonoverlapping(input.as_ptr().add(sf), out.as_mut_ptr().add(op), inner);
+                std::ptr::copy_nonoverlapping(
+                    input.as_ptr().add(sf),
+                    out.as_mut_ptr().add(op),
+                    inner,
+                );
             }
             oflat += 1;
             // 外层里程计 +1
@@ -181,14 +185,23 @@ impl Operator for LayoutChainOp {
         [OperatorOutput::required(TensorElementType::Float32)]
     }
 
-    fn create_kernel<'attr>(&self, kctx: &KernelContext<'attr>) -> ort::error::Result<Self::Kernel<'attr>> {
-        let mode: i64 = kctx.get::<i64>("mode").ok_or_else(|| ort::Error::new("LayoutChain: mode"))?;
-        let perm: Vec<i64> = kctx.get::<Vec<i64>>("perm").ok_or_else(|| ort::Error::new("LayoutChain: perm"))?;
+    fn create_kernel<'attr>(
+        &self,
+        kctx: &KernelContext<'attr>,
+    ) -> ort::error::Result<Self::Kernel<'attr>> {
+        let mode: i64 = kctx
+            .get::<i64>("mode")
+            .ok_or_else(|| ort::Error::new("LayoutChain: mode"))?;
+        let perm: Vec<i64> = kctx
+            .get::<Vec<i64>>("perm")
+            .ok_or_else(|| ort::Error::new("LayoutChain: perm"))?;
         let reshape_shape: Vec<i64> = kctx
             .get::<Vec<i64>>("reshape_shape")
             .ok_or_else(|| ort::Error::new("LayoutChain: reshape_shape"))?;
         Ok(Box::new(move |ctx: &ComputeContext| {
-            let v = ctx.input(0)?.ok_or_else(|| ort::Error::new("LayoutChain: input"))?;
+            let v = ctx
+                .input(0)?
+                .ok_or_else(|| ort::Error::new("LayoutChain: input"))?;
             let (a, data) = v.try_extract_tensor::<f32>()?;
             let numel = data.len();
             let (drive, src, o) = if mode == 0 {
@@ -204,7 +217,8 @@ impl Operator for LayoutChainOp {
             };
             let src_strides = strides_of(&src);
             let inv_perm = inverse_perm(&perm);
-            let mut out = ctx.output(0, o)?
+            let mut out = ctx
+                .output(0, o)?
                 .ok_or_else(|| ort::Error::new("LayoutChain: out"))?;
             let (_, od) = out.try_extract_tensor_mut::<f32>()?;
             // 块大小取最内维的整数倍 → 每块起点 inner 对齐，快路径批量 copy 正确。

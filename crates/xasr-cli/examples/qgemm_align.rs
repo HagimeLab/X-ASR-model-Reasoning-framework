@@ -11,25 +11,42 @@ use std::path::Path;
 
 fn rd_f32(p: &Path) -> Vec<f32> {
     let b = fs::read(p).unwrap();
-    b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    b.chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
 }
-fn rd_u8(p: &Path) -> Vec<u8> { fs::read(p).unwrap() }
-fn rd_i8(p: &Path) -> Vec<i8> { fs::read(p).unwrap().into_iter().map(|b| b as i8).collect() }
+fn rd_u8(p: &Path) -> Vec<u8> {
+    fs::read(p).unwrap()
+}
+fn rd_i8(p: &Path) -> Vec<i8> {
+    fs::read(p).unwrap().into_iter().map(|b| b as i8).collect()
+}
 
 /// 复刻 ORT DynamicQuantizeLinear：min/max 含 0，scale=(max-min)/255，
 /// zp=round_ties_even(-min/scale)，q=clamp(round_ties_even(a/scale)+zp)。
 fn quantize(a: &[f32]) -> (Vec<u8>, f32, u8) {
-    let mut mn = 0f32; let mut mx = 0f32;
-    for &v in a { if v < mn { mn = v; } if v > mx { mx = v; } }
+    let mut mn = 0f32;
+    let mut mx = 0f32;
+    for &v in a {
+        if v < mn {
+            mn = v;
+        }
+        if v > mx {
+            mx = v;
+        }
+    }
     let scale = (mx - mn) / 255.0f32;
     let zp_f = (-mn / scale).round_ties_even();
     let zp = zp_f.clamp(0.0, 255.0) as u8;
     let inv = 1.0f32 / scale;
-    let q: Vec<u8> = a.iter().map(|&v| {
-        // ORT 用 a/scale（除法），不是 a*inv；逐位要求必须用除法
-        let t = (v / scale).round_ties_even() + zp as f32;
-        t.clamp(0.0, 255.0) as u8
-    }).collect();
+    let q: Vec<u8> = a
+        .iter()
+        .map(|&v| {
+            // ORT 用 a/scale（除法），不是 a*inv；逐位要求必须用除法
+            let t = (v / scale).round_ties_even() + zp as f32;
+            t.clamp(0.0, 255.0) as u8
+        })
+        .collect();
     (q, scale, zp)
 }
 
@@ -51,26 +68,33 @@ fn gemm_scalar(aq: &[u8], azp: u8, b: &[i8], m: usize, k: usize, n: usize) -> Ve
 /// requant 候选次序。comb = ascale*bs（标量 fp32 乘）。
 fn requant(acc: &[i32], ascale: f32, bs: f32, bias: &[f32], n: usize, order: u8) -> Vec<f32> {
     let comb = ascale * bs;
-    acc.iter().enumerate().map(|(i, &a)| {
-        let af = a as f32;
-        let y = match order {
-            0 => af * comb,                 // float(acc)*(ascale*bs)
-            1 => (af * ascale) * bs,        // (float(acc)*ascale)*bs
-            2 => af * ascale * bs,          // 左结合，同 1
-            _ => af * comb,
-        };
-        y + bias[i % n]
-    }).collect()
+    acc.iter()
+        .enumerate()
+        .map(|(i, &a)| {
+            let af = a as f32;
+            let y = match order {
+                0 => af * comb,          // float(acc)*(ascale*bs)
+                1 => (af * ascale) * bs, // (float(acc)*ascale)*bs
+                2 => af * ascale * bs,   // 左结合，同 1
+                _ => af * comb,
+            };
+            y + bias[i % n]
+        })
+        .collect()
 }
 
 fn bitcmp(got: &[f32], want: &[f32]) -> (usize, u32) {
-    let mut mism = 0usize; let mut maxulp = 0u32;
+    let mut mism = 0usize;
+    let mut maxulp = 0u32;
     for (g, w) in got.iter().zip(want) {
-        let gb = g.to_bits(); let wb = w.to_bits();
+        let gb = g.to_bits();
+        let wb = w.to_bits();
         if gb != wb {
             mism += 1;
             let ulp = (gb as i64 - wb as i64).unsigned_abs() as u32;
-            if ulp > maxulp { maxulp = ulp; }
+            if ulp > maxulp {
+                maxulp = ulp;
+            }
         }
     }
     (mism, maxulp)
@@ -95,7 +119,9 @@ mod neon {
         }
         for ni in 0..n {
             let mut s = 0i32;
-            for ki in 0..k { s += bt[ni * k + ki] as i32; }
+            for ki in 0..k {
+                s += bt[ni * k + ki] as i32;
+            }
             colsum[ni] = s;
         }
         (p, colsum)
@@ -104,13 +130,21 @@ mod neon {
     /// sdot GEMM：s[m,n]=sum_k (aq[m,k]-128)*B[k,n]；acc=s+(128-azp)*colsum[n]。
     /// aq_centered = aq-128 (i8)。返回 i32 acc（与标量 gemm_scalar 同值）。
     #[target_feature(enable = "dotprod")]
-    pub unsafe fn gemm(aqc: &[i8], bp: &[i8], colsum: &[i32], azp: u8,
-                       m: usize, k: usize, n: usize) -> Vec<i32> {
+    pub unsafe fn gemm(
+        aqc: &[i8],
+        bp: &[i8],
+        colsum: &[i32],
+        azp: u8,
+        m: usize,
+        k: usize,
+        n: usize,
+    ) -> Vec<i32> {
         use std::arch::aarch64::*;
         let kblocks = k / 4;
         let corr = 128i32 - azp as i32;
         let mut acc = vec![0i32; m * n];
-        let mb = m / 4 * 4; let nb = n / 16 * 16;
+        let mb = m / 4 * 4;
+        let nb = n / 16 * 16;
         let mut m0 = 0;
         while m0 < mb {
             let mut n0 = 0;
@@ -158,24 +192,37 @@ fn main() {
     let d = Path::new(&dir);
     let meta = fs::read_to_string(d.join("qg_meta.txt")).unwrap();
     let mut ln = meta.lines();
-    let dims: Vec<usize> = ln.next().unwrap().split_whitespace().map(|s| s.parse().unwrap()).collect();
+    let dims: Vec<usize> = ln
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(|s| s.parse().unwrap())
+        .collect();
     let (m, k, n) = (dims[0], dims[1], dims[2]);
     let bs: f32 = ln.next().unwrap().trim().parse().unwrap();
     let a = rd_f32(&d.join("qg_A.bin"));
-    let b = rd_i8(&d.join("qg_B.bin"));          // [N,K]
+    let b = rd_i8(&d.join("qg_B.bin")); // [N,K]
     let bias = rd_f32(&d.join("qg_bias.bin"));
     println!("shape M={m} K={k} N={n} bs={bs}");
 
     // 设备 ARM 真值：用生产 .so 跑复刻子图（ORT 融成 DynamicQuantizeMatMul）
     let env = ort::init_from(&ort_so).unwrap().build().unwrap();
     let run_ref = |model: &str| -> Vec<(String, Vec<u8>, Vec<f32>, Vec<u8>)> {
-        let mut sess = ort::session::Session::builder(&env).unwrap()
-            .with_intra_threads(1).unwrap()
-            .commit_from_file(d.join(model).to_str().unwrap()).unwrap();
-        let feed: Vec<(std::borrow::Cow<'_, str>, ort::session::SessionInputValue<'_>)> =
-            vec![(std::borrow::Cow::Borrowed("A"),
+        let mut sess = ort::session::Session::builder(&env)
+            .unwrap()
+            .with_intra_threads(1)
+            .unwrap()
+            .commit_from_file(d.join(model).to_str().unwrap())
+            .unwrap();
+        let feed: Vec<(
+            std::borrow::Cow<'_, str>,
+            ort::session::SessionInputValue<'_>,
+        )> = vec![(
+            std::borrow::Cow::Borrowed("A"),
             ort::value::TensorRef::from_array_view(([m as i64, k as i64], a.as_slice()))
-                .unwrap().into())];
+                .unwrap()
+                .into(),
+        )];
         let outs = sess.run(feed).unwrap();
         let mut res = Vec::new();
         for (name, val) in outs.iter() {
@@ -194,7 +241,10 @@ fn main() {
     let aq_ref = quant.iter().find(|x| x.0 == "aq").unwrap().1.clone();
     let ascale_ref = quant.iter().find(|x| x.0 == "ascale").unwrap().2[0];
     let azp_ref = quant.iter().find(|x| x.0 == "azp").unwrap().1[0];
-    println!("[ARM ref] out[0..4]={:?} ascale={ascale_ref} azp={azp_ref}", &want[..4]);
+    println!(
+        "[ARM ref] out[0..4]={:?} ascale={ascale_ref} azp={azp_ref}",
+        &want[..4]
+    );
 
     // 1) 量化复刻
     let (aq, ascale, azp) = quantize(&a);
@@ -208,7 +258,10 @@ fn main() {
     for order in 0..3u8 {
         let got = requant(&acc_s, ascale, bs, &bias, n, order);
         let (mism, ulp) = bitcmp(&got, &want);
-        println!("[scalar order{order}] mismatch={mism}/{} max_ulp={ulp}", got.len());
+        println!(
+            "[scalar order{order}] mismatch={mism}/{} max_ulp={ulp}",
+            got.len()
+        );
     }
 
     // 3) NEON sdot + 零点校正（仅 aarch64）
@@ -222,7 +275,10 @@ fn main() {
         for order in 0..3u8 {
             let got = requant(&acc_n, ascale, bs, &bias, n, order);
             let (mism, ulp) = bitcmp(&got, &want);
-            println!("[neon order{order}] mismatch={mism}/{} max_ulp={ulp}", got.len());
+            println!(
+                "[neon order{order}] mismatch={mism}/{} max_ulp={ulp}",
+                got.len()
+            );
         }
     }
     #[cfg(not(target_arch = "aarch64"))]

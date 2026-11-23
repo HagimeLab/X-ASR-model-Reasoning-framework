@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/xasr-core", "crates/xasr-cli", "crates/xasr-jni"]
+members = ["crates/xasr-kernels", "crates/xasr-core", "crates/xasr-cli", "crates/xasr-jni"]
 
 [workspace.package]
 version = "0.1.0"

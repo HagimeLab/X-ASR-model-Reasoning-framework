@@ -9,3 +9,16 @@ xasr-core = { path = "../xasr-core" }
 ort.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
+
+[features]
+# 设备探针（NEON/exp/log 逐位）只能在 aarch64 上编译。
+# 桌面 CI 不启用，避免 `cargo test` 连带编译这些 example。
+device-probes = []
+
+[[example]]
+name = "probe_selftest"
+required-features = ["device-probes"]
+
+[[example]]
+name = "probe_logscan"
+required-features = ["device-probes"]

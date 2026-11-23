@@ -14,8 +14,8 @@
 //! - feed 返回 String，避免每次回调整句拼接
 //! - ORT 用 load-dynamic，路径由 Java 传（GIme 的 applicationInfo.nativeLibraryDir）
 
-use jni::objects::{JClass, JObject, JString, JValue};
 use jni::objects::JFloatArray;
+use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use std::sync::Once;
@@ -111,7 +111,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_create(
     } else {
         threads as usize
     };
-    let join_batch = batch.max(1).min(32) as usize;
+    let join_batch = batch.clamp(1, 32) as usize;
     let spin_on = spin != 0;
     let result = (|| -> anyhow::Result<Session> {
         let enc = model_file(dir_path, "encoder", &["int8"])?;
@@ -209,7 +209,11 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_buildTrackCb(
         return jstr(&mut env, "[]".into());
     }
     let session = unsafe { &mut *(handle as *mut Session) };
-    let n = if max_chars <= 0 { 18 } else { max_chars as usize };
+    let n = if max_chars <= 0 {
+        18
+    } else {
+        max_chars as usize
+    };
     let cb_ref = env.new_global_ref(&cb).ok();
     let res = session.sess.build_track_cb(&buf, n, |done, total| {
         if let Some(g) = &cb_ref {
@@ -250,7 +254,9 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_buildTrackCb(
             jstr(&mut env, out)
         }
         Err(e) => {
-            if e.downcast_ref::<xasr_core::stream::TrackCanceled>().is_some() {
+            if e.downcast_ref::<xasr_core::stream::TrackCanceled>()
+                .is_some()
+            {
                 return jstr(&mut env, "[]".into());
             }
             log_err(&format!("buildTrackCb failed: {e}"));
@@ -281,7 +287,11 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_buildTrack(
         return jstr(&mut env, "[]".into());
     }
     let session = unsafe { &mut *(handle as *mut Session) };
-    let n = if max_chars <= 0 { 18 } else { max_chars as usize };
+    let n = if max_chars <= 0 {
+        18
+    } else {
+        max_chars as usize
+    };
     match session.sess.build_track(&buf, n) {
         Ok(segs) => {
             let mut out = String::from("[");
@@ -379,4 +389,3 @@ fn log_err(msg: &str) {
         }
     }
 }
-

@@ -8,7 +8,7 @@
 //!   exp 归约到 |r|≤0.5ln2≈0.347，9 项误差 ~r^10/10! ≈ 7e-12；
 //!   log 归约到 |s|≤0.1716，6 个奇次项误差 ~1e-11。均远优于 1 ULP(6e-8)。
 //! - Swoosh 定义域良性：exp 参数 = -|k1-z| ≤ 0，log 参数 = k0+exp ∈ [1,2]，无溢出。
-//! 最终精度由真机 token/CER 验收兜底（目标逐位一致或 sim≥99.9%）。
+//!   最终精度由真机 token/CER 验收兜底（目标逐位一致或 sim≥99.9%）。
 //!
 //! 公式（与生产模型 /activation/ 子图逐节点对应）：
 //!   z = x - c0
@@ -16,8 +16,8 @@
 //! 默认常量 c0=1, k1=0, k0=1, k4=0.08, c5=-0.313261687（SwooshR）。
 
 use ort::operator::{
-    BoxedKernel, ComputeContext, KernelContext, Operator, OperatorDomain, OperatorInput,
-    OperatorOutput, ShapeInferenceContext,
+    BoxedKernel, ComputeContext, KernelContext, Operator, OperatorInput, OperatorOutput,
+    ShapeInferenceContext,
 };
 use ort::value::TensorElementType;
 
@@ -33,7 +33,13 @@ pub struct SwooshParams {
 
 impl Default for SwooshParams {
     fn default() -> Self {
-        Self { c0: 1.0, k1: 0.0, k0: 1.0, k4: 0.08, c5: -0.313261687 }
+        Self {
+            c0: 1.0,
+            k1: 0.0,
+            k0: 1.0,
+            k4: 0.08,
+            c5: -0.313261687,
+        }
     }
 }
 
@@ -54,7 +60,7 @@ unsafe fn vexpq(x: std::arch::aarch64::float32x4_t) -> std::arch::aarch64::float
     let m = vsubq_f32(biased, rb);
     let red = vfmaq_f32(v, m, vdupq_n_f32(f32::from_bits(0xBF317200))); // v + m*Log2High
     let red = vfmaq_f32(red, m, vdupq_n_f32(f32::from_bits(0xB5BFBE8E))); // red + m*Log2Low
-    // (2^m) 双段重建：overflow/normal = 指数位平移 + int32 min/max 夹取
+                                                                          // (2^m) 双段重建：overflow/normal = 指数位平移 + int32 min/max 夹取
     let biased_i = vreinterpretq_s32_f32(biased);
     let maxe = vdupq_n_s32(0x3F800000u32 as i32);
     let mine = vdupq_n_s32(0xC1000000u32 as i32);
@@ -68,7 +74,7 @@ unsafe fn vexpq(x: std::arch::aarch64::float32x4_t) -> std::arch::aarch64::float
     let p = vfmaq_f32(vdupq_n_f32(f32::from_bits(0x3D2AADAD)), p, red); // poly_2
     let p = vfmaq_f32(vdupq_n_f32(f32::from_bits(0x3E2AAA28)), p, red); // poly_3
     let p = vfmaq_f32(vdupq_n_f32(f32::from_bits(0x3EFFFFFB)), p, red); // poly_4
-    let p = vfmaq_f32(vdupq_n_f32(1.0), p, red);                       // poly_56
+    let p = vfmaq_f32(vdupq_n_f32(1.0), p, red); // poly_56
     let red2 = vmulq_f32(red, vreinterpretq_f32_s32(ovf));
     let p = vfmaq_f32(vreinterpretq_f32_s32(ovf), p, red2); // p*red2 + ovf
     vmulq_f32(p, vreinterpretq_f32_s32(nrm))
@@ -86,7 +92,10 @@ unsafe fn vlogq(x: std::arch::aarch64::float32x4_t) -> std::arch::aarch64::float
         vcvtq_f32_s32(vandq_s32(vshrq_n_s32(bits, 23), vdupq_n_s32(0xFF))),
         vdupq_n_f32(126.0),
     );
-    let mi = vorrq_s32(vandq_s32(bits, vdupq_n_s32(0x007FFFFF)), vdupq_n_s32(0x3F000000));
+    let mi = vorrq_s32(
+        vandq_s32(bits, vdupq_n_s32(0x007FFFFF)),
+        vdupq_n_s32(0x3F000000),
+    );
     let m = vreinterpretq_f32_s32(mi); // [0.5,1)
     let sqrthf = vdupq_n_f32(0.707106781186547524f32);
     let mask = vcltq_f32(m, sqrthf); // true -> all ones
@@ -102,7 +111,7 @@ unsafe fn vlogq(x: std::arch::aarch64::float32x4_t) -> std::arch::aarch64::float
     let a1 = vdupq_n_f32(1.0000000190281063f32);
     let a2 = vdupq_n_f32(1.0000000190281136f32);
     let p = vfmaq_f32(a1, a0, x0); // a1 + a0*x0
-    let p = vfmaq_f32(a2, p, x0);  // a2 + p*x0
+    let p = vfmaq_f32(a2, p, x0); // a2 + p*x0
     let p = vmulq_f32(x0, p);
     // q(x) = b0*x^3 + b1*x^2 + b2*x + b3
     let b0 = vdupq_n_f32(0.049616247954120038f32);
@@ -261,7 +270,10 @@ impl Operator for SwooshROp {
         Ok(())
     }
 
-    fn create_kernel<'attr>(&self, kctx: &KernelContext<'attr>) -> ort::error::Result<Self::Kernel<'attr>> {
+    fn create_kernel<'attr>(
+        &self,
+        kctx: &KernelContext<'attr>,
+    ) -> ort::error::Result<Self::Kernel<'attr>> {
         let d = SwooshParams::default();
         let p = SwooshParams {
             c0: kctx.get::<f32>("c0").unwrap_or(d.c0),
@@ -271,9 +283,13 @@ impl Operator for SwooshROp {
             c5: kctx.get::<f32>("c5").unwrap_or(d.c5),
         };
         Ok(Box::new(move |ctx: &ComputeContext| {
-            let x = ctx.input(0)?.ok_or_else(|| ort::Error::new("SwooshR: missing input"))?;
+            let x = ctx
+                .input(0)?
+                .ok_or_else(|| ort::Error::new("SwooshR: missing input"))?;
             let (shape, xd) = x.try_extract_tensor::<f32>()?;
-            let mut z = ctx.output(0, shape.to_vec())?.ok_or_else(|| ort::Error::new("SwooshR: missing output"))?;
+            let mut z = ctx
+                .output(0, shape.to_vec())?
+                .ok_or_else(|| ort::Error::new("SwooshR: missing output"))?;
             let (_, zd) = z.try_extract_tensor_mut::<f32>()?;
             let n = xd.len();
             // 用 ORT 常驻线程池并行（par_for），块互不重叠 → raw ptr 包装安全。
@@ -282,7 +298,12 @@ impl Operator for SwooshROp {
             if nblk <= 1 {
                 swoosh_r(xd, zd, &p);
             } else {
-                let job = ParJob { x: xd.as_ptr(), y: zd.as_mut_ptr(), n, p };
+                let job = ParJob {
+                    x: xd.as_ptr(),
+                    y: zd.as_mut_ptr(),
+                    n,
+                    p,
+                };
                 let j = &job; // 整体引用捕获（&ParJob: Sync），避免按字段捕获裸指针
                 ctx.par_for(nblk, nblk, move |i| {
                     let start = i * BLOCK;
@@ -307,20 +328,6 @@ struct ParJob {
 unsafe impl Send for ParJob {}
 unsafe impl Sync for ParJob {}
 
-/// 构建 com.xasr 自定义算子域（含 SwooshR / SwooshPre / SwooshPost）。
-pub fn xasr_op_domain() -> ort::error::Result<OperatorDomain> {
-    OperatorDomain::new("com.xasr")?
-        .add(SwooshROp)?
-        .add(SwooshPreOp)?
-        .add(SwooshPostOp)?
-        .add(SwooshPreFfnOp)?
-        .add(SwooshPostFfnOp)?
-        .add(SwooshLFullOp)?
-        .add(crate::ewchain::EwChainOp)?
-        .add(crate::layout::LayoutChainOp)?
-        .add(crate::qgemm::QGemmOp)
-}
-
 // ---------------- 保精度混合融合（B 方案） ----------------
 // Exp/Add/Log 仍由 ORT 原核计算（逐位一致），仅融合廉价算术 op：
 //   SwooshPre:  x → {neg=-|k1-(x-c0)|, max=max(k1,x-c0), mul=x*k4}
@@ -330,7 +337,9 @@ pub fn xasr_op_domain() -> ort::error::Result<OperatorDomain> {
 /// 前置算术融合：读 x，写 neg/max/mul 三张量。
 pub fn swoosh_pre(x: &[f32], neg: &mut [f32], max: &mut [f32], mul: &mut [f32], p: &SwooshParams) {
     let n = x.len();
-    assert_eq!(neg.len(), n); assert_eq!(max.len(), n); assert_eq!(mul.len(), n);
+    assert_eq!(neg.len(), n);
+    assert_eq!(max.len(), n);
+    assert_eq!(mul.len(), n);
     #[cfg(target_arch = "aarch64")]
     {
         use std::arch::aarch64::*;
@@ -372,7 +381,9 @@ pub fn swoosh_pre(x: &[f32], neg: &mut [f32], max: &mut [f32], mul: &mut [f32], 
 /// 后置算术融合：读 max/l/mul，写 out=(max+l)-mul-c5。
 pub fn swoosh_post(max: &[f32], l: &[f32], mul: &[f32], out: &mut [f32], c5: f32) {
     let n = out.len();
-    assert_eq!(max.len(), n); assert_eq!(l.len(), n); assert_eq!(mul.len(), n);
+    assert_eq!(max.len(), n);
+    assert_eq!(l.len(), n);
+    assert_eq!(mul.len(), n);
     #[cfg(target_arch = "aarch64")]
     {
         use std::arch::aarch64::*;
@@ -390,31 +401,45 @@ pub fn swoosh_post(max: &[f32], l: &[f32], mul: &[f32], out: &mut [f32], c5: f32
             }
             i += 4;
         }
-        while i < n { out[i] = (max[i] + l[i]) - mul[i] - c5; i += 1; }
+        while i < n {
+            out[i] = (max[i] + l[i]) - mul[i] - c5;
+            i += 1;
+        }
     }
     #[cfg(not(target_arch = "aarch64"))]
-    for i in 0..n { out[i] = (max[i] + l[i]) - mul[i] - c5; }
+    for i in 0..n {
+        out[i] = (max[i] + l[i]) - mul[i] - c5;
+    }
 }
 
 pub struct SwooshPreOp;
 
 impl Operator for SwooshPreOp {
     type Kernel<'attr> = BoxedKernel<'attr>;
-    fn name(&self) -> &str { "SwooshPre" }
+    fn name(&self) -> &str {
+        "SwooshPre"
+    }
     fn inputs(&self) -> impl IntoIterator<Item = OperatorInput> {
         [OperatorInput::required(TensorElementType::Float32)]
     }
     fn outputs(&self) -> impl IntoIterator<Item = OperatorOutput> {
-        [OperatorOutput::required(TensorElementType::Float32),
-         OperatorOutput::required(TensorElementType::Float32),
-         OperatorOutput::required(TensorElementType::Float32)]
+        [
+            OperatorOutput::required(TensorElementType::Float32),
+            OperatorOutput::required(TensorElementType::Float32),
+            OperatorOutput::required(TensorElementType::Float32),
+        ]
     }
     fn infer_shape(&self, ctx: &mut ShapeInferenceContext) -> ort::error::Result<()> {
         let s = ctx.inputs()[0].clone();
-        ctx.set_output(0, &s)?; ctx.set_output(1, &s)?; ctx.set_output(2, &s)?;
+        ctx.set_output(0, &s)?;
+        ctx.set_output(1, &s)?;
+        ctx.set_output(2, &s)?;
         Ok(())
     }
-    fn create_kernel<'attr>(&self, kctx: &KernelContext<'attr>) -> ort::error::Result<Self::Kernel<'attr>> {
+    fn create_kernel<'attr>(
+        &self,
+        kctx: &KernelContext<'attr>,
+    ) -> ort::error::Result<Self::Kernel<'attr>> {
         let d = SwooshParams::default();
         let p = SwooshParams {
             c0: kctx.get::<f32>("c0").unwrap_or(d.c0),
@@ -423,12 +448,20 @@ impl Operator for SwooshPreOp {
             ..d
         };
         Ok(Box::new(move |ctx: &ComputeContext| {
-            let x = ctx.input(0)?.ok_or_else(|| ort::Error::new("SwooshPre: missing input"))?;
+            let x = ctx
+                .input(0)?
+                .ok_or_else(|| ort::Error::new("SwooshPre: missing input"))?;
             let (shape, xd) = x.try_extract_tensor::<f32>()?;
             let sh = shape.to_vec();
-            let mut neg = ctx.output(0, sh.clone())?.ok_or_else(|| ort::Error::new("SwooshPre: out0"))?;
-            let mut max = ctx.output(1, sh.clone())?.ok_or_else(|| ort::Error::new("SwooshPre: out1"))?;
-            let mut mul = ctx.output(2, sh)?.ok_or_else(|| ort::Error::new("SwooshPre: out2"))?;
+            let mut neg = ctx
+                .output(0, sh.clone())?
+                .ok_or_else(|| ort::Error::new("SwooshPre: out0"))?;
+            let mut max = ctx
+                .output(1, sh.clone())?
+                .ok_or_else(|| ort::Error::new("SwooshPre: out1"))?;
+            let mut mul = ctx
+                .output(2, sh)?
+                .ok_or_else(|| ort::Error::new("SwooshPre: out2"))?;
             let (_, nd) = neg.try_extract_tensor_mut::<f32>()?;
             let (_, md) = max.try_extract_tensor_mut::<f32>()?;
             let (_, ld) = mul.try_extract_tensor_mut::<f32>()?;
@@ -438,10 +471,19 @@ impl Operator for SwooshPreOp {
             if nblk <= 1 {
                 swoosh_pre(xd, nd, md, ld, &p);
             } else {
-                let job = PreJob { x: xd.as_ptr(), neg: nd.as_mut_ptr(), max: md.as_mut_ptr(), mul: ld.as_mut_ptr(), n, p };
+                let job = PreJob {
+                    x: xd.as_ptr(),
+                    neg: nd.as_mut_ptr(),
+                    max: md.as_mut_ptr(),
+                    mul: ld.as_mut_ptr(),
+                    n,
+                    p,
+                };
                 let j = &job;
                 ctx.par_for(nblk, nblk, move |i| {
-                    let s = i * BLOCK; let e = (s + BLOCK).min(j.n); let len = e - s;
+                    let s = i * BLOCK;
+                    let e = (s + BLOCK).min(j.n);
+                    let len = e - s;
                     unsafe {
                         let xs = std::slice::from_raw_parts(j.x.add(s), len);
                         let ng = std::slice::from_raw_parts_mut(j.neg.add(s), len);
@@ -460,11 +502,15 @@ pub struct SwooshPostOp;
 
 impl Operator for SwooshPostOp {
     type Kernel<'attr> = BoxedKernel<'attr>;
-    fn name(&self) -> &str { "SwooshPost" }
+    fn name(&self) -> &str {
+        "SwooshPost"
+    }
     fn inputs(&self) -> impl IntoIterator<Item = OperatorInput> {
-        [OperatorInput::required(TensorElementType::Float32),
-         OperatorInput::required(TensorElementType::Float32),
-         OperatorInput::required(TensorElementType::Float32)]
+        [
+            OperatorInput::required(TensorElementType::Float32),
+            OperatorInput::required(TensorElementType::Float32),
+            OperatorInput::required(TensorElementType::Float32),
+        ]
     }
     fn outputs(&self) -> impl IntoIterator<Item = OperatorOutput> {
         [OperatorOutput::required(TensorElementType::Float32)]
@@ -473,16 +519,27 @@ impl Operator for SwooshPostOp {
         ctx.set_output(0, &ctx.inputs()[0])?;
         Ok(())
     }
-    fn create_kernel<'attr>(&self, kctx: &KernelContext<'attr>) -> ort::error::Result<Self::Kernel<'attr>> {
+    fn create_kernel<'attr>(
+        &self,
+        kctx: &KernelContext<'attr>,
+    ) -> ort::error::Result<Self::Kernel<'attr>> {
         let c5 = kctx.get::<f32>("c5").unwrap_or(SwooshParams::default().c5);
         Ok(Box::new(move |ctx: &ComputeContext| {
-            let max = ctx.input(0)?.ok_or_else(|| ort::Error::new("SwooshPost: in0"))?;
-            let l = ctx.input(1)?.ok_or_else(|| ort::Error::new("SwooshPost: in1"))?;
-            let mul = ctx.input(2)?.ok_or_else(|| ort::Error::new("SwooshPost: in2"))?;
+            let max = ctx
+                .input(0)?
+                .ok_or_else(|| ort::Error::new("SwooshPost: in0"))?;
+            let l = ctx
+                .input(1)?
+                .ok_or_else(|| ort::Error::new("SwooshPost: in1"))?;
+            let mul = ctx
+                .input(2)?
+                .ok_or_else(|| ort::Error::new("SwooshPost: in2"))?;
             let (shape, md) = max.try_extract_tensor::<f32>()?;
             let (_, ld) = l.try_extract_tensor::<f32>()?;
             let (_, ud) = mul.try_extract_tensor::<f32>()?;
-            let mut out = ctx.output(0, shape.to_vec())?.ok_or_else(|| ort::Error::new("SwooshPost: out"))?;
+            let mut out = ctx
+                .output(0, shape.to_vec())?
+                .ok_or_else(|| ort::Error::new("SwooshPost: out"))?;
             let (_, od) = out.try_extract_tensor_mut::<f32>()?;
             let n = md.len();
             const BLOCK: usize = 8192;
@@ -490,10 +547,19 @@ impl Operator for SwooshPostOp {
             if nblk <= 1 {
                 swoosh_post(md, ld, ud, od, c5);
             } else {
-                let job = PostJob { max: md.as_ptr(), l: ld.as_ptr(), mul: ud.as_ptr(), out: od.as_mut_ptr(), n, c5 };
+                let job = PostJob {
+                    max: md.as_ptr(),
+                    l: ld.as_ptr(),
+                    mul: ud.as_ptr(),
+                    out: od.as_mut_ptr(),
+                    n,
+                    c5,
+                };
                 let j = &job;
                 ctx.par_for(nblk, nblk, move |i| {
-                    let s = i * BLOCK; let e = (s + BLOCK).min(j.n); let len = e - s;
+                    let s = i * BLOCK;
+                    let e = (s + BLOCK).min(j.n);
+                    let len = e - s;
                     unsafe {
                         let mx = std::slice::from_raw_parts(j.max.add(s), len);
                         let lv = std::slice::from_raw_parts(j.l.add(s), len);
@@ -508,10 +574,24 @@ impl Operator for SwooshPostOp {
     }
 }
 
-struct PreJob { x: *const f32, neg: *mut f32, max: *mut f32, mul: *mut f32, n: usize, p: SwooshParams }
+struct PreJob {
+    x: *const f32,
+    neg: *mut f32,
+    max: *mut f32,
+    mul: *mut f32,
+    n: usize,
+    p: SwooshParams,
+}
 unsafe impl Send for PreJob {}
 unsafe impl Sync for PreJob {}
-struct PostJob { max: *const f32, l: *const f32, mul: *const f32, out: *mut f32, n: usize, c5: f32 }
+struct PostJob {
+    max: *const f32,
+    l: *const f32,
+    mul: *const f32,
+    out: *mut f32,
+    n: usize,
+    c5: f32,
+}
 unsafe impl Send for PostJob {}
 unsafe impl Sync for PostJob {}
 
@@ -523,10 +603,19 @@ unsafe impl Sync for PostJob {}
 
 /// FFN 前置融合：读 quant/scale_in/bias，写 z/mul。global_offset 用于广播通道对齐。
 #[allow(clippy::too_many_arguments)]
-pub fn swoosh_pre_ffn(quant: &[f32], bias: &[f32], z: &mut [f32], mul: &mut [f32],
-                      sm: f32, c0: f32, k4: f32, global_offset: usize) {
+pub fn swoosh_pre_ffn(
+    quant: &[f32],
+    bias: &[f32],
+    z: &mut [f32],
+    mul: &mut [f32],
+    sm: f32,
+    c0: f32,
+    k4: f32,
+    global_offset: usize,
+) {
     let n = quant.len();
-    assert_eq!(z.len(), n); assert_eq!(mul.len(), n);
+    assert_eq!(z.len(), n);
+    assert_eq!(mul.len(), n);
     let c = bias.len();
     #[cfg(target_arch = "aarch64")]
     {
@@ -569,7 +658,8 @@ pub fn swoosh_pre_ffn(quant: &[f32], bias: &[f32], z: &mut [f32], mul: &mut [f32
 /// FFN 后置融合：out=(Where-mul)-c5。
 pub fn swoosh_post_ffn(where_: &[f32], mul: &[f32], out: &mut [f32], c5: f32) {
     let n = out.len();
-    assert_eq!(where_.len(), n); assert_eq!(mul.len(), n);
+    assert_eq!(where_.len(), n);
+    assert_eq!(mul.len(), n);
     #[cfg(target_arch = "aarch64")]
     {
         use std::arch::aarch64::*;
@@ -584,10 +674,15 @@ pub fn swoosh_post_ffn(where_: &[f32], mul: &[f32], out: &mut [f32], c5: f32) {
             }
             i += 4;
         }
-        while i < n { out[i] = (where_[i] - mul[i]) - c5; i += 1; }
+        while i < n {
+            out[i] = (where_[i] - mul[i]) - c5;
+            i += 1;
+        }
     }
     #[cfg(not(target_arch = "aarch64"))]
-    for i in 0..n { out[i] = (where_[i] - mul[i]) - c5; }
+    for i in 0..n {
+        out[i] = (where_[i] - mul[i]) - c5;
+    }
 }
 
 // ---------------- A 方案：FFN SwooshL 全融合单 pass（含反量化 + custom exp/log） ----------------
@@ -595,8 +690,16 @@ pub fn swoosh_post_ffn(where_: &[f32], mul: &[f32], out: &mut [f32], c5: f32) {
 // e=exp(z); l=log(1+e); w=(l==inf)?z:l（大 z 溢出稳定分支）; out=(w-mul)-c5。
 // exp/log 用 NEON minimax（非 MLAS 逐位）→ 精度由真机验收兜底（A 方案已知 log 差）。
 #[allow(clippy::too_many_arguments)]
-pub fn swoosh_l_full(quant: &[f32], bias: &[f32], out: &mut [f32],
-                     sm: f32, c0: f32, k4: f32, c5: f32, global_offset: usize) {
+pub fn swoosh_l_full(
+    quant: &[f32],
+    bias: &[f32],
+    out: &mut [f32],
+    sm: f32,
+    c0: f32,
+    k4: f32,
+    c5: f32,
+    global_offset: usize,
+) {
     let n = quant.len();
     assert_eq!(out.len(), n);
     let c = bias.len();
@@ -652,36 +755,56 @@ pub struct SwooshPreFfnOp;
 
 impl Operator for SwooshPreFfnOp {
     type Kernel<'attr> = BoxedKernel<'attr>;
-    fn name(&self) -> &str { "SwooshPreFfn" }
+    fn name(&self) -> &str {
+        "SwooshPreFfn"
+    }
     fn inputs(&self) -> impl IntoIterator<Item = OperatorInput> {
-        [OperatorInput::required(TensorElementType::Float32),
-         OperatorInput::required(TensorElementType::Float32),
-         OperatorInput::required(TensorElementType::Float32)]
+        [
+            OperatorInput::required(TensorElementType::Float32),
+            OperatorInput::required(TensorElementType::Float32),
+            OperatorInput::required(TensorElementType::Float32),
+        ]
     }
     fn outputs(&self) -> impl IntoIterator<Item = OperatorOutput> {
-        [OperatorOutput::required(TensorElementType::Float32),
-         OperatorOutput::required(TensorElementType::Float32)]
+        [
+            OperatorOutput::required(TensorElementType::Float32),
+            OperatorOutput::required(TensorElementType::Float32),
+        ]
     }
     fn infer_shape(&self, ctx: &mut ShapeInferenceContext) -> ort::error::Result<()> {
         let s = ctx.inputs()[0].clone();
-        ctx.set_output(0, &s)?; ctx.set_output(1, &s)?;
+        ctx.set_output(0, &s)?;
+        ctx.set_output(1, &s)?;
         Ok(())
     }
-    fn create_kernel<'attr>(&self, kctx: &KernelContext<'attr>) -> ort::error::Result<Self::Kernel<'attr>> {
+    fn create_kernel<'attr>(
+        &self,
+        kctx: &KernelContext<'attr>,
+    ) -> ort::error::Result<Self::Kernel<'attr>> {
         let scale_const = kctx.get::<f32>("scale_const").unwrap_or(1.0);
         let c0 = kctx.get::<f32>("c0").unwrap_or(4.0);
         let k4 = kctx.get::<f32>("k4").unwrap_or(0.08);
         Ok(Box::new(move |ctx: &ComputeContext| {
-            let q = ctx.input(0)?.ok_or_else(|| ort::Error::new("PreFfn: quant"))?;
-            let sc = ctx.input(1)?.ok_or_else(|| ort::Error::new("PreFfn: scale"))?;
-            let bi = ctx.input(2)?.ok_or_else(|| ort::Error::new("PreFfn: bias"))?;
+            let q = ctx
+                .input(0)?
+                .ok_or_else(|| ort::Error::new("PreFfn: quant"))?;
+            let sc = ctx
+                .input(1)?
+                .ok_or_else(|| ort::Error::new("PreFfn: scale"))?;
+            let bi = ctx
+                .input(2)?
+                .ok_or_else(|| ort::Error::new("PreFfn: bias"))?;
             let (shape, qd) = q.try_extract_tensor::<f32>()?;
             let (_, sd) = sc.try_extract_tensor::<f32>()?;
             let (_, bd) = bi.try_extract_tensor::<f32>()?;
             let sm = sd[0] * scale_const;
             let sh = shape.to_vec();
-            let mut z = ctx.output(0, sh.clone())?.ok_or_else(|| ort::Error::new("PreFfn: out0"))?;
-            let mut mul = ctx.output(1, sh)?.ok_or_else(|| ort::Error::new("PreFfn: out1"))?;
+            let mut z = ctx
+                .output(0, sh.clone())?
+                .ok_or_else(|| ort::Error::new("PreFfn: out0"))?;
+            let mut mul = ctx
+                .output(1, sh)?
+                .ok_or_else(|| ort::Error::new("PreFfn: out1"))?;
             let (_, zd) = z.try_extract_tensor_mut::<f32>()?;
             let (_, md) = mul.try_extract_tensor_mut::<f32>()?;
             let n = qd.len();
@@ -690,10 +813,22 @@ impl Operator for SwooshPreFfnOp {
             if nblk <= 1 {
                 swoosh_pre_ffn(qd, bd, zd, md, sm, c0, k4, 0);
             } else {
-                let job = PreFfnJob { q: qd.as_ptr(), b: bd.as_ptr(), z: zd.as_mut_ptr(), m: md.as_mut_ptr(), n, c: bd.len(), sm, c0, k4 };
+                let job = PreFfnJob {
+                    q: qd.as_ptr(),
+                    b: bd.as_ptr(),
+                    z: zd.as_mut_ptr(),
+                    m: md.as_mut_ptr(),
+                    n,
+                    c: bd.len(),
+                    sm,
+                    c0,
+                    k4,
+                };
                 let j = &job;
                 ctx.par_for(nblk, nblk, move |i| {
-                    let s = i * BLOCK; let e = (s + BLOCK).min(j.n); let len = e - s;
+                    let s = i * BLOCK;
+                    let e = (s + BLOCK).min(j.n);
+                    let len = e - s;
                     unsafe {
                         let qs = std::slice::from_raw_parts(j.q.add(s), len);
                         let bs = std::slice::from_raw_parts(j.b, j.c);
@@ -712,10 +847,14 @@ pub struct SwooshPostFfnOp;
 
 impl Operator for SwooshPostFfnOp {
     type Kernel<'attr> = BoxedKernel<'attr>;
-    fn name(&self) -> &str { "SwooshPostFfn" }
+    fn name(&self) -> &str {
+        "SwooshPostFfn"
+    }
     fn inputs(&self) -> impl IntoIterator<Item = OperatorInput> {
-        [OperatorInput::required(TensorElementType::Float32),
-         OperatorInput::required(TensorElementType::Float32)]
+        [
+            OperatorInput::required(TensorElementType::Float32),
+            OperatorInput::required(TensorElementType::Float32),
+        ]
     }
     fn outputs(&self) -> impl IntoIterator<Item = OperatorOutput> {
         [OperatorOutput::required(TensorElementType::Float32)]
@@ -724,14 +863,23 @@ impl Operator for SwooshPostFfnOp {
         ctx.set_output(0, &ctx.inputs()[0])?;
         Ok(())
     }
-    fn create_kernel<'attr>(&self, kctx: &KernelContext<'attr>) -> ort::error::Result<Self::Kernel<'attr>> {
+    fn create_kernel<'attr>(
+        &self,
+        kctx: &KernelContext<'attr>,
+    ) -> ort::error::Result<Self::Kernel<'attr>> {
         let c5 = kctx.get::<f32>("c5").unwrap_or(0.035);
         Ok(Box::new(move |ctx: &ComputeContext| {
-            let w = ctx.input(0)?.ok_or_else(|| ort::Error::new("PostFfn: where"))?;
-            let m = ctx.input(1)?.ok_or_else(|| ort::Error::new("PostFfn: mul"))?;
+            let w = ctx
+                .input(0)?
+                .ok_or_else(|| ort::Error::new("PostFfn: where"))?;
+            let m = ctx
+                .input(1)?
+                .ok_or_else(|| ort::Error::new("PostFfn: mul"))?;
             let (shape, wd) = w.try_extract_tensor::<f32>()?;
             let (_, md) = m.try_extract_tensor::<f32>()?;
-            let mut out = ctx.output(0, shape.to_vec())?.ok_or_else(|| ort::Error::new("PostFfn: out"))?;
+            let mut out = ctx
+                .output(0, shape.to_vec())?
+                .ok_or_else(|| ort::Error::new("PostFfn: out"))?;
             let (_, od) = out.try_extract_tensor_mut::<f32>()?;
             let n = wd.len();
             const BLOCK: usize = 8192;
@@ -739,10 +887,18 @@ impl Operator for SwooshPostFfnOp {
             if nblk <= 1 {
                 swoosh_post_ffn(wd, md, od, c5);
             } else {
-                let job = PostFfnJob { w: wd.as_ptr(), m: md.as_ptr(), o: od.as_mut_ptr(), n, c5 };
+                let job = PostFfnJob {
+                    w: wd.as_ptr(),
+                    m: md.as_ptr(),
+                    o: od.as_mut_ptr(),
+                    n,
+                    c5,
+                };
                 let j = &job;
                 ctx.par_for(nblk, nblk, move |i| {
-                    let s = i * BLOCK; let e = (s + BLOCK).min(j.n); let len = e - s;
+                    let s = i * BLOCK;
+                    let e = (s + BLOCK).min(j.n);
+                    let len = e - s;
                     unsafe {
                         let ws = std::slice::from_raw_parts(j.w.add(s), len);
                         let ms = std::slice::from_raw_parts(j.m.add(s), len);
@@ -756,10 +912,26 @@ impl Operator for SwooshPostFfnOp {
     }
 }
 
-struct PreFfnJob { q: *const f32, b: *const f32, z: *mut f32, m: *mut f32, n: usize, c: usize, sm: f32, c0: f32, k4: f32 }
+struct PreFfnJob {
+    q: *const f32,
+    b: *const f32,
+    z: *mut f32,
+    m: *mut f32,
+    n: usize,
+    c: usize,
+    sm: f32,
+    c0: f32,
+    k4: f32,
+}
 unsafe impl Send for PreFfnJob {}
 unsafe impl Sync for PreFfnJob {}
-struct PostFfnJob { w: *const f32, m: *const f32, o: *mut f32, n: usize, c5: f32 }
+struct PostFfnJob {
+    w: *const f32,
+    m: *const f32,
+    o: *mut f32,
+    n: usize,
+    c5: f32,
+}
 unsafe impl Send for PostFfnJob {}
 unsafe impl Sync for PostFfnJob {}
 
@@ -767,11 +939,15 @@ pub struct SwooshLFullOp;
 
 impl Operator for SwooshLFullOp {
     type Kernel<'attr> = BoxedKernel<'attr>;
-    fn name(&self) -> &str { "SwooshLFull" }
+    fn name(&self) -> &str {
+        "SwooshLFull"
+    }
     fn inputs(&self) -> impl IntoIterator<Item = OperatorInput> {
-        [OperatorInput::required(TensorElementType::Float32),
-         OperatorInput::required(TensorElementType::Float32),
-         OperatorInput::required(TensorElementType::Float32)]
+        [
+            OperatorInput::required(TensorElementType::Float32),
+            OperatorInput::required(TensorElementType::Float32),
+            OperatorInput::required(TensorElementType::Float32),
+        ]
     }
     fn outputs(&self) -> impl IntoIterator<Item = OperatorOutput> {
         [OperatorOutput::required(TensorElementType::Float32)]
@@ -780,21 +956,32 @@ impl Operator for SwooshLFullOp {
         ctx.set_output(0, &ctx.inputs()[0])?;
         Ok(())
     }
-    fn create_kernel<'attr>(&self, kctx: &KernelContext<'attr>) -> ort::error::Result<Self::Kernel<'attr>> {
+    fn create_kernel<'attr>(
+        &self,
+        kctx: &KernelContext<'attr>,
+    ) -> ort::error::Result<Self::Kernel<'attr>> {
         let scale_const = kctx.get::<f32>("scale_const").unwrap_or(1.0);
         let c0 = kctx.get::<f32>("c0").unwrap_or(4.0);
         let k4 = kctx.get::<f32>("k4").unwrap_or(0.08);
         let c5 = kctx.get::<f32>("c5").unwrap_or(0.035);
         Ok(Box::new(move |ctx: &ComputeContext| {
-            let q = ctx.input(0)?.ok_or_else(|| ort::Error::new("LFull: quant"))?;
-            let sc = ctx.input(1)?.ok_or_else(|| ort::Error::new("LFull: scale"))?;
-            let bi = ctx.input(2)?.ok_or_else(|| ort::Error::new("LFull: bias"))?;
+            let q = ctx
+                .input(0)?
+                .ok_or_else(|| ort::Error::new("LFull: quant"))?;
+            let sc = ctx
+                .input(1)?
+                .ok_or_else(|| ort::Error::new("LFull: scale"))?;
+            let bi = ctx
+                .input(2)?
+                .ok_or_else(|| ort::Error::new("LFull: bias"))?;
             let (shape, qd) = q.try_extract_tensor::<f32>()?;
             let (_, sd) = sc.try_extract_tensor::<f32>()?;
             let (_, bd) = bi.try_extract_tensor::<f32>()?;
             let sm = sd[0] * scale_const;
             let sh = shape.to_vec();
-            let mut o = ctx.output(0, sh)?.ok_or_else(|| ort::Error::new("LFull: out"))?;
+            let mut o = ctx
+                .output(0, sh)?
+                .ok_or_else(|| ort::Error::new("LFull: out"))?;
             let (_, od) = o.try_extract_tensor_mut::<f32>()?;
             let n = qd.len();
             const BLOCK: usize = 8192;
@@ -802,10 +989,22 @@ impl Operator for SwooshLFullOp {
             if nblk <= 1 {
                 swoosh_l_full(qd, bd, od, sm, c0, k4, c5, 0);
             } else {
-                let job = LFullJob { q: qd.as_ptr(), b: bd.as_ptr(), o: od.as_mut_ptr(), n, c: bd.len(), sm, c0, k4, c5 };
+                let job = LFullJob {
+                    q: qd.as_ptr(),
+                    b: bd.as_ptr(),
+                    o: od.as_mut_ptr(),
+                    n,
+                    c: bd.len(),
+                    sm,
+                    c0,
+                    k4,
+                    c5,
+                };
                 let j = &job;
                 ctx.par_for(nblk, nblk, move |i| {
-                    let s = i * BLOCK; let e = (s + BLOCK).min(j.n); let len = e - s;
+                    let s = i * BLOCK;
+                    let e = (s + BLOCK).min(j.n);
+                    let len = e - s;
                     unsafe {
                         let qs = std::slice::from_raw_parts(j.q.add(s), len);
                         let bs = std::slice::from_raw_parts(j.b, j.c);
@@ -819,7 +1018,17 @@ impl Operator for SwooshLFullOp {
     }
 }
 
-struct LFullJob { q: *const f32, b: *const f32, o: *mut f32, n: usize, c: usize, sm: f32, c0: f32, k4: f32, c5: f32 }
+struct LFullJob {
+    q: *const f32,
+    b: *const f32,
+    o: *mut f32,
+    n: usize,
+    c: usize,
+    sm: f32,
+    c0: f32,
+    k4: f32,
+    c5: f32,
+}
 unsafe impl Send for LFullJob {}
 unsafe impl Sync for LFullJob {}
 
@@ -835,10 +1044,15 @@ pub fn neon_exp(x: &[f32], out: &mut [f32]) {
             vst1q_f32(out.as_mut_ptr().add(i), vexpq(vld1q_f32(x.as_ptr().add(i))));
             i += 4;
         }
-        while i < n { out[i] = expq_scalar(x[i]); i += 1; }
+        while i < n {
+            out[i] = expq_scalar(x[i]);
+            i += 1;
+        }
     }
     #[cfg(not(target_arch = "aarch64"))]
-    for i in 0..x.len() { out[i] = expq_scalar(x[i]); }
+    for i in 0..x.len() {
+        out[i] = expq_scalar(x[i]);
+    }
 }
 
 pub fn neon_log(x: &[f32], out: &mut [f32]) {
@@ -852,10 +1066,15 @@ pub fn neon_log(x: &[f32], out: &mut [f32]) {
             vst1q_f32(out.as_mut_ptr().add(i), vlogq(vld1q_f32(x.as_ptr().add(i))));
             i += 4;
         }
-        while i < n { out[i] = logq_scalar(x[i]); i += 1; }
+        while i < n {
+            out[i] = logq_scalar(x[i]);
+            i += 1;
+        }
     }
     #[cfg(not(target_arch = "aarch64"))]
-    for i in 0..x.len() { out[i] = logq_scalar(x[i]); }
+    for i in 0..x.len() {
+        out[i] = logq_scalar(x[i]);
+    }
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -872,8 +1091,12 @@ pub fn log_vec_lane0(x: f32) -> f32 {
         vgetq_lane_f32::<0>(vlogq(vdupq_n_f32(x)))
     }
 }
-pub fn exp_scalar_pub(x: f32) -> f32 { expq_scalar(x) }
-pub fn log_scalar_pub(x: f32) -> f32 { logq_scalar(x) }
+pub fn exp_scalar_pub(x: f32) -> f32 {
+    expq_scalar(x)
+}
+pub fn log_scalar_pub(x: f32) -> f32 {
+    logq_scalar(x)
+}
 
 #[cfg(test)]
 mod tests {

@@ -127,7 +127,8 @@ fn parse_args() -> Args {
 }
 
 fn write_bin(path: &Path, magic: &[u8; 4], frames: usize, dim: usize, data: &[f32]) -> Result<()> {
-    let mut f = std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?;
+    let mut f =
+        std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?;
     f.write_all(magic)?;
     f.write_all(&(frames as u32).to_le_bytes())?;
     f.write_all(&(dim as u32).to_le_bytes())?;
@@ -182,14 +183,24 @@ fn main() -> Result<()> {
         other => bail!("未知 --ep: {other}"),
     };
     let enc_session = match (&args.profile, args.cmd.as_str()) {
-        (Some(p), "decode") => {
-            xasr_core::encoder::open_session_profiled(&env, enc_path.to_str().unwrap(), args.threads, p)?
-        }
+        (Some(p), "decode") => xasr_core::encoder::open_session_profiled(
+            &env,
+            enc_path.to_str().unwrap(),
+            args.threads,
+            p,
+        )?,
         (Some(_), _) => bail!("--profile 只支持 decode 子命令"),
-        _ => xasr_core::encoder::open_session_ep(&env, enc_path.to_str().unwrap(), args.threads, ep_kind)?,
+        _ => xasr_core::encoder::open_session_ep(
+            &env,
+            enc_path.to_str().unwrap(),
+            args.threads,
+            ep_kind,
+        )?,
     };
-    let dec_session = xasr_core::encoder::open_session_ep(&env, dec_path.to_str().unwrap(), 1, ep_kind)?;
-    let join_session = xasr_core::encoder::open_session_ep(&env, join_path.to_str().unwrap(), 1, ep_kind)?;
+    let dec_session =
+        xasr_core::encoder::open_session_ep(&env, dec_path.to_str().unwrap(), 1, ep_kind)?;
+    let join_session =
+        xasr_core::encoder::open_session_ep(&env, join_path.to_str().unwrap(), 1, ep_kind)?;
     let mut encoder = StreamingEncoder::new(enc_session)?;
     let mut transducer = Transducer::new(dec_session, join_session, tokens_path.to_str().unwrap())?;
     let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -265,7 +276,12 @@ fn main() -> Result<()> {
             if i > 0 {
                 json.push(',');
             }
-            json.push_str(&format!("{{\"s\":{:.2},\"e\":{:.2},\"t\":{}}}", s0, s1, serde_json::json!(t)));
+            json.push_str(&format!(
+                "{{\"s\":{:.2},\"e\":{:.2},\"t\":{}}}",
+                s0,
+                s1,
+                serde_json::json!(t)
+            ));
         }
         json.push(']');
         if let Some(p) = &args.txt {
@@ -339,7 +355,9 @@ fn main() -> Result<()> {
         println!("profile     {f}");
     }
 
-    let text = transducer.tokens.ids_to_text(&ids.iter().map(|t| t.id).collect::<Vec<_>>());
+    let text = transducer
+        .tokens
+        .ids_to_text(&ids.iter().map(|t| t.id).collect::<Vec<_>>());
     let total_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     if let Some(p) = &args.txt {
@@ -390,9 +408,17 @@ fn main() -> Result<()> {
         println!("models      {}", args.models.display());
         println!("ep          {}", args.ep);
         if let Some(p) = &args.ctx {
-            println!("ctx         {} (lam={} topk={})", p.display(), args.lam, args.topk);
+            println!(
+                "ctx         {} (lam={} topk={})",
+                p.display(),
+                args.lam,
+                args.topk
+            );
         }
-        println!("audio       {:.2}s  fbank_frames={}  enc_frames={}", audio_sec, n_frames, enc_frames);
+        println!(
+            "audio       {:.2}s  fbank_frames={}  enc_frames={}",
+            audio_sec, n_frames, enc_frames
+        );
         println!(
             "timing      load={:.0}ms fbank={:.0}ms encode={:.0}ms decode={:.0}ms total={:.0}ms",
             load_ms, fbank_ms, enc_ms, decode_ms, total_ms
