@@ -1,0 +1,17 @@
+{
+  "tag": "models_1920_int8_swoosh_combo_sim_t4",
+  "generated_at": "2026-11-24T00:03:19+08:00",
+  "wav": "v4.wav",
+  "models": "models_1920_int8_swoosh_combo/sim",
+  "encoder_sha256": "874c94b418c9855f2611a9cc700c7ec98678546bbacb183661c609168ce7c9ec",
+  "binary_sha256": "d4b064c681e386616e0414c403288b5474d41c0c0ea07700c4243aec65e46c23",
+  "threads": 4,
+  "tail_pad": 2.1,
+  "elapsed_ms": 9371.0,
+  "hashes": {
+    "fbank": "d1be924440f62515082a5cbac5265aeb45e7ec0c4892f22f5853ae2bdd3cd3e4",
+    "enc": "b5277d6995aaaa675cca7596f7010d66046f3ccc3b758c6274b3e6aae09fcfe0",
+    "tokens": "052d85741ead1c1f5e57d85f67209e5106a9af2366379dd78300d4282830af82",
+    "text": "36d050f4c8950013a11a0b837b3e3959e984fe43a0fc223e392e4a363cc2a02d"
+  }
+}
