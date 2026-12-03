@@ -58,10 +58,13 @@ unzip xasr.zip -d models/xasr-3840ms-int8-combo
 
 ### 性能与一致性
 
-| 平台 | 对比 | encode（60 s 音频） | 结论 |
+| 平台 | 对比 | encode 相对耗时 | 结论 |
 |---|---|---:|---|
-| x86 AVX2，6 线程 | combo / base | 663~687 ms / 852~884 ms | **−23%**；token 321/321 相同、文本相同，时间戳 21/321 处差 1 帧 |
+| x86 AVX2，6 线程 | combo / base | **0.77~0.79×** | −21~23%；token 序列相同，文本一致或只差标点/近音字，约 6~9% 的 token 时间戳差 1 帧 |
 | ARM NEON | 同构 1920 combo / base | — | 历史实测 −8~10%；3840 版待真机复测 |
+
+绝对值随 CPU 频率、功耗墙和后台负载一起漂移（同一台机器上两个包会同步快慢，实测见过
+combo 663~687 ms，也见过 823~838 ms），对外只报相对值；要绝对值以本机三次中位数为准。
 
 x86 上 `SwooshLFull` 的 exp/log 走 AVX2 向量化（`crates/xasr-kernels/src/swoosh.rs` 的 `vexp8`/`vlog8`）；
 CPU 不支持 AVX2/FMA 时退回标量 libm，融合包会比基础包慢，这类机器直接用基础包。
@@ -80,7 +83,8 @@ ARM 上走 NEON 路径，常量与 ORT MLAS 同源。
 60 s 中文口播的整轨耗时从 8.3 s 降到 7.2~7.4 s（M600 Pro，4 线程；`--threads auto` 在 12 核机落 6，同量级）。
 精度上没有换模型：两版文本互比 CER 1.67%，encoder 逐位对齐。
 代价是最小延迟变大、尾部需要按 `decode_chunk_len` 对齐——`track` 与 JNI 的
-`buildTrackCb` 已自动补静音，CLI 的 `decode` 才需要手动 `--tail-pad`。
+`buildTrackCb` 已补到 chunk 边界、再多补一个 chunk 的右上下文（2026-12-03 修正），
+CLI 的 `decode` 才需要手动 `--tail-pad`。
 
 ---
 

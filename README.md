@@ -150,7 +150,7 @@ xasr-cli <decode|stream|track> --models <dir> --wav <16k.wav> [选项]
 | `--threads <N\|auto>` | ORT 线程数；`auto` = 在线核/2，夹在 3..6 |
 | `--txt <out>` | 文本；`track` 输出 JSON 分句 |
 | `--srt <out>` | `decode` 输出 SRT |
-| `--tail-pad <sec>` | 额外补尾静音。`track` 会自动对齐 chunk，一般不用；`decode` 若尾句被吞可加 2.1 |
+| `--tail-pad <sec>` | 额外补尾静音。`track` 已补到 chunk 边界再加一个 chunk，一般不用；`decode` 若尾句被吞可加 2.1 |
 | `--ep <kind>` | `cpu`（默认）\| `xnnpack` \| `nnapi` \| `nnapi-nocpu` |
 | `--join-threads <N>` | joiner 会话线程数。离线 `decode` 用 4 更快；`track` 保持 1 |
 | `--quiet` | 不打印统计，只写结果文件 |
@@ -225,14 +225,18 @@ let segs = sess.build_track_cb(&pcm, 18, |done, total| true)?;
 
 ## 六、性能参考
 
-**桌面 x86（12 核，`--threads 6`，60 s 英文音频，本仓库实测）**
+**桌面 x86（12 核，`--threads 6`，60 s 音频）**
 
-| 模型 | 加载 | fbank | encode | decode | 整段 | encode RTF |
-|---|---:|---:|---:|---:|---:|---:|
-| `xasr-3840ms-int8-combo`（生产） | 0.94~0.98 s | 26 ms | **663~687 ms** | 59 ms | **1.70~1.76 s** | **0.011** |
-| `xasr-3840ms-int8`（基础包） | 0.98~1.03 s | 25~27 ms | 852~884 ms | 55~60 ms | 1.92~2.00 s | 0.014 |
+| 模型 | encode 相对耗时 | encode RTF | 说明 |
+|---|---:|---:|---|
+| `xasr-3840ms-int8`（基础包） | 1.00×（基准） | 0.014 | 只用标准 ONNX 算子 |
+| `xasr-3840ms-int8-combo`（生产） | **0.77~0.79×** | 0.011 | 65 个 `com.xasr` 算子，需 `swoosh` |
 
-两者 token 序列 321/321 完全相同、识别文本完全相同；融合包的时间戳有 21/321 处相差 1 帧（20 ms）。
+绝对值随 CPU 频率、功耗墙和后台负载波动很大：同一台机器不同时段测，两个包会整体一起变快或变慢
+（combo 既测过 663~687 ms，也测过 823~838 ms），所以这里只给相对值，比值稳定在 −21~23%。
+要报绝对值就以本机三次中位数为准，别跨机器、跨天直接比。
+
+两包 token 序列相同，识别文本一致或只差标点 / 个别近音字；combo 约 6~9% 的 token 时间戳差 1 帧（40 ms）。
 提速来自把 61 个 elementwise 簇折成单 pass，再配 AVX2 的 exp/log 向量化；没有 AVX2 的老 CPU
 会退回标量路径，融合包反而比基础包慢，这类机器直接用基础包。
 
@@ -288,7 +292,8 @@ let segs = sess.build_track_cb(&pcm, 18, |done, total| true)?;
 
 **最后一句被吞**
 `decode` 尾块不足一个 chunk 时需要 `--tail-pad 2.1`；`track` 和 JNI 已按
-`decode_chunk_len` 自动补静音，不需要处理。
+`decode_chunk_len` 补到 chunk 边界、再多补一个 chunk 作右上下文，不需要处理。
+更新过 `libxasr_jni.so` 后仍丢尾句，先确认 App 用的是新库（旧库只补到边界）。
 
 **Android `UnsatisfiedLinkError`**
 ABI 没打进 APK（只允许 `abiFilters "arm64-v8a"`），或包名与 JNI 符号不一致，

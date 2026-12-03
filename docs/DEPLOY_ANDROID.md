@@ -157,7 +157,7 @@ String json = XasrNative.buildTrackCb(h, pcm, 18, (done, total) -> {
 ```
 
 - `maxChars=18` 是“满 N 字强制切句”的阈值，和实时链路一致；想更细的条，客户端再按标点二次切。
-- 尾巴不足一个 chunk 时框架会**自动补静音**（2026-12-03 起），不需要自己 `--tail-pad` 那种手工处理。
+- 尾巴不足一个 chunk 时框架会**自动补静音**：补到 chunk 边界，再多补一个 chunk 作右上下文（2026-12-03 修正），不需要自己 `--tail-pad` 那种手工处理。
 - 返回的 JSON 时间是**字符级插值前的整段**，要上屏建议按“碎片 → 整句 → 按宽度分行”再排一次（见 GIme 的 `TrackPost`）。
 
 ### 4.4 流式（实时字幕）
@@ -213,7 +213,8 @@ ABI 没打进去或只打了 v7a。确认 `abiFilters "arm64-v8a"`、`jniLibs/ar
 多半是模型没跑 onnxsim（节点 1.2 万 vs 6 千，加载和推理都会退化）。用 Release 里那份，别自己重导后跳过 onnxsim。
 
 **尾句丢失**
-2026-12-03 之前的版本才会；更新 `libxasr_jni.so` 即可（`build_track_cb` 现在按 `decode_chunk_len` 自动补尾）。
+2026-12-03 二次修正之前的 `libxasr_jni.so` 会丢（只补到 chunk 边界，尾部还差一个 chunk 的右上下文）；
+更新到本次构建即可，`build_track_cb` 现在补到边界再加一个 chunk。
 
 ---
 
