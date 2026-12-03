@@ -165,6 +165,17 @@ M600 Pro（12 核，A55×6 + A75×6）上的参考值，60 s 中文口播：
 |---|---|---|
 | `models/xasr-3840ms-int8` | **生产**：3840ms chunk + 混合精度 + onnxsim | T=397 / decode_chunk_len=384；60s 音频 App 内 track 7.3s、rtf 0.12 |
 
+下载（Release 资产，169,811,057 B，sha256 `0f7c9c45…73edc33`）：
+
+```bash
+curl -L -o xasr.zip https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/\
+model-xasr-zh-en-chunk3840ms-int8mix/xasr-zh-en-zipformer2-chunk3840ms-int8mix-onnxsim.zip
+unzip xasr.zip -d models/xasr-3840ms-int8     # 4 个文件直接在根目录
+sha256sum -c SHA256SUMS.txt                   # 同一 Release 附逐文件校验
+```
+
+Release 页还附 `model_info.txt`，写明相对官方 X-ASR（zh-en / zipformer2）的每一处改动。
+
 历史变体（fp32 基准、1920 base、Swoosh combo、布局链、QGemm）已于 2026-12-03
 移出仓库，放在相邻目录 `_xasr_archive_20261203/`；下文实验记录里的 `models_1920*/…`
 路径都是那批归档的旧位置，仅作历史标注。
