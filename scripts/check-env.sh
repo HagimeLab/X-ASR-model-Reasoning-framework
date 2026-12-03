@@ -7,7 +7,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODELS="${MODELS:-$ROOT/models/xasr-3840ms-int8}"
+MODELS="${MODELS:-$ROOT/models/xasr-3840ms-int8-combo}"
 FAIL=0
 WARN=0
 

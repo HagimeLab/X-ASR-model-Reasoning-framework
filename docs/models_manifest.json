@@ -1,18 +1,47 @@
 {
-  "generated_at": "2026-12-03T19:22:26+08:00",
+  "generated_at": "2026-12-03T19:50:35+08:00",
   "root": ".",
   "packages": [
     {
       "package": "xasr-3840ms-int8",
       "subdir": "",
       "path": "models/xasr-3840ms-int8",
-      "role": "生产：3840ms chunk + int8 混合精度 + onnxsim",
+      "role": "基础包：3840ms chunk + int8 混合精度 + onnxsim（无自定义算子）",
       "total_bytes": 169810641,
       "files": [
         {
           "name": "encoder.onnx",
           "size": 155861262,
           "sha256": "4afa7efd3cfc550d73db8e3e70821446a1deb037f252dfc936872c912ef02d30"
+        },
+        {
+          "name": "decoder.onnx",
+          "size": 11309085,
+          "sha256": "33769e39310ba38a7e44e72b9ea5a393b855536339c1a56a302a00fc26566a66"
+        },
+        {
+          "name": "joiner.onnx",
+          "size": 2581488,
+          "sha256": "fb22dba57ee6976d421aa893a12d2a5a65b045f3a9cd505978884ea2abc2af6b"
+        },
+        {
+          "name": "tokens.txt",
+          "size": 58806,
+          "sha256": "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"
+        }
+      ]
+    },
+    {
+      "package": "xasr-3840ms-int8-combo",
+      "subdir": "",
+      "path": "models/xasr-3840ms-int8-combo",
+      "role": "生产：3840ms chunk + int8 + Swoosh 融合（需 swoosh feature）",
+      "total_bytes": 169731260,
+      "files": [
+        {
+          "name": "encoder.onnx",
+          "size": 155781881,
+          "sha256": "5c1861111093194ee44a015d2a9821e1e1091aef062b3407b99bf78d99134736"
         },
         {
           "name": "decoder.onnx",

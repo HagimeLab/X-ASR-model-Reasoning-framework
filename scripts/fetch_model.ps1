@@ -1,4 +1,4 @@
-# 下载生产模型包并解压到 models/（约 170 MB，走 GitHub Release 资产）
+# 下载生产模型包并解压到 models/（约 129 MB，走 GitHub Release 资产）
 #
 #   pwsh scripts/fetch_model.ps1                 # 下载 + 校验 + 解压
 #   pwsh scripts/fetch_model.ps1 -Force          # 已有也重新下
@@ -7,10 +7,10 @@
 # 校验不通过会直接报错并保留 zip 供排查，不会写进 models/。
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
-    [string]$OutDir = "models/xasr-3840ms-int8",
-    [string]$Url = "https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/model-xasr-zh-en-chunk3840ms-int8mix/xasr-zh-en-zipformer2-chunk3840ms-int8mix-onnxsim.zip",
-    [string]$Sha256 = "0f7c9c45e5aeb2081718ca650b0cd1f6feae7144c349a829ecdebdb1d73edc33",
-    [long]$Size = 169811057,
+    [string]$OutDir = "models/xasr-3840ms-int8-combo",
+    [string]$Url = "https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/model-xasr-zh-en-chunk3840ms-int8-combo/xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip",
+    [string]$Sha256 = "c0da9e444de7eda7c4b83a0cc6a481b99660b029b282812988f804145fa2a1fd",
+    [long]$Size = 128876791,
     [switch]$Force
 )
 
@@ -34,7 +34,7 @@ if (-not $Force -and (Test-Path -LiteralPath $out)) {
     Write-Host ("[WARN] 目录存在但缺少：{0}，继续下载" -f ($missing -join ", ")) -ForegroundColor Yellow
 }
 
-$cache = Join-Path $env:TEMP "xasr-zh-en-chunk3840ms-int8mix.zip"
+$cache = Join-Path $env:TEMP "xasr-zh-en-chunk3840ms-int8-combo.zip"
 
 if (-not (Test-Path -LiteralPath $cache) -or $Force -or (Get-Item -LiteralPath $cache).Length -ne $Size) {
     if (Test-Path -LiteralPath $cache) { Remove-Item -LiteralPath $cache -Force }
@@ -103,3 +103,4 @@ Get-ChildItem -LiteralPath $out -File | ForEach-Object {
 Write-Host ""
 Write-Host "模型就绪：$out" -ForegroundColor Green
 Write-Host "下一步：cargo build --release，然后 xasr-cli decode --models `"$out`" --wav <16k.wav>"
+

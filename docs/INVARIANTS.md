@@ -25,11 +25,14 @@
 
 ## 四、模型与算子
 
-8. 当前发布包（`xasr-3840ms-int8`）只用标准 ONNX 算子，**不需要注册 `com.xasr` 域**。
-   只有用 `experiments/tools/fuse_*.py` 自建融合模型时，才要打开对应 feature 并注册算子域。
+8. 生产包 `xasr-3840ms-int8-combo` 的 encoder 含 65 个 `com.xasr` 节点（`SwooshPre/Post/LFull`），
+   加载它的构建必须打开 `swoosh` feature 并注册算子域；基础包 `xasr-3840ms-int8` 只用标准 ONNX 算子，
+   两种包可以共存，靠 `--models` 选择。
 9. 模型与算子必须同版本发布：关掉 feature 后加载引用该算子的模型会直接报 `not implemented`。
+10. 融合核的 exp/log 必须按平台走向量化实现：aarch64 用 NEON（`vexpq`/`vlogq`），
+    x86_64 用 AVX2（`vexp8`/`vlog8`），没有 AVX2 才允许退回标量 libm。
 
 ## 五、线程与亲和
 
-10. 线程规则在 `crates/xasr-core/src/device.rs`：在线核/2，夹在 3..=6；≥38℃→4、≥42℃→3。
+11. 线程规则在 `crates/xasr-core/src/device.rs`：在线核/2，夹在 3..=6；≥38℃→4、≥42℃→3。
     真机实测大核亲和无稳定收益，CLI 的 `--pin` 只留作诊断，JNI 默认关。

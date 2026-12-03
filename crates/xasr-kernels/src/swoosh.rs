@@ -125,6 +125,131 @@ unsafe fn vlogq(x: std::arch::aarch64::float32x4_t) -> std::arch::aarch64::float
     vfmaq_f32(r, e, vdupq_n_f32(0.69314718055994530941723212145818f32)) // r + e*ln2
 }
 
+// ---------------- AVX2 向量化 exp/log（与 NEON 同一套 MLAS 常量，8 宽） ----------------
+// x86 主机没有 NEON 路径时，Swoosh 全融合核会退化成逐元素 libm exp/ln：
+// 60s 音频 encode 从 0.8s 掉到 2.0s。这里把同一份 XNNPACK/Eigen 常量用 AVX2
+// 重写一遍，保证 x86 上也有 8 宽吞吐，且与 ORT AVX2 kernel 走同一套逼近。
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn vexp8(x: std::arch::x86_64::__m256) -> std::arch::x86_64::__m256 {
+    use std::arch::x86_64::*;
+    let v = _mm256_min_ps(
+        _mm256_max_ps(x, _mm256_set1_ps(f32::from_bits(0xC2CFF1B5))),
+        _mm256_set1_ps(f32::from_bits(0x42B18D72)),
+    );
+    let rb = _mm256_set1_ps(f32::from_bits(0x4B400000));
+    let biased = _mm256_fmadd_ps(v, _mm256_set1_ps(f32::from_bits(0x3FB8AA3B)), rb);
+    let m = _mm256_sub_ps(biased, rb);
+    let red = _mm256_fmadd_ps(m, _mm256_set1_ps(f32::from_bits(0xBF317200)), v);
+    let red = _mm256_fmadd_ps(m, _mm256_set1_ps(f32::from_bits(0xB5BFBE8E)), red);
+    let biased_i = _mm256_castps_si256(biased);
+    let maxe = _mm256_set1_epi32(0x3F80_0000u32 as i32);
+    let mine = _mm256_set1_epi32(0xC100_0000u32 as i32);
+    let ov0 = _mm256_slli_epi32(biased_i, 23);
+    let normal = _mm256_max_epi32(_mm256_min_epi32(ov0, maxe), mine);
+    let ovf = _mm256_add_epi32(_mm256_sub_epi32(ov0, normal), maxe);
+    let nrm = _mm256_add_epi32(normal, maxe);
+    let p = _mm256_set1_ps(f32::from_bits(0x3AB4A000));
+    let p = _mm256_fmadd_ps(p, red, _mm256_set1_ps(f32::from_bits(0x3C092F6E)));
+    let p = _mm256_fmadd_ps(p, red, _mm256_set1_ps(f32::from_bits(0x3D2AADAD)));
+    let p = _mm256_fmadd_ps(p, red, _mm256_set1_ps(f32::from_bits(0x3E2AAA28)));
+    let p = _mm256_fmadd_ps(p, red, _mm256_set1_ps(f32::from_bits(0x3EFFFFFB)));
+    let p = _mm256_fmadd_ps(p, red, _mm256_set1_ps(1.0));
+    let red2 = _mm256_mul_ps(red, _mm256_castsi256_ps(ovf));
+    let p = _mm256_fmadd_ps(p, red2, _mm256_castsi256_ps(ovf));
+    _mm256_mul_ps(p, _mm256_castsi256_ps(nrm))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn vlog8(x: std::arch::x86_64::__m256) -> std::arch::x86_64::__m256 {
+    use std::arch::x86_64::*;
+    let xm = _mm256_max_ps(x, _mm256_set1_ps(f32::from_bits(0x0080_0000)));
+    let bits = _mm256_castps_si256(xm);
+    let ef = _mm256_sub_ps(
+        _mm256_cvtepi32_ps(_mm256_and_si256(
+            _mm256_srli_epi32(bits, 23),
+            _mm256_set1_epi32(0xFF),
+        )),
+        _mm256_set1_ps(126.0),
+    );
+    let mi = _mm256_or_si256(
+        _mm256_and_si256(bits, _mm256_set1_epi32(0x007F_FFFF)),
+        _mm256_set1_epi32(0x3F00_0000),
+    );
+    let m = _mm256_castsi256_ps(mi);
+    let mask = _mm256_cmp_ps::<_CMP_LT_OQ>(m, _mm256_set1_ps(0.707106781186547524f32));
+    let tmp = _mm256_and_ps(m, mask);
+    let x0 = _mm256_sub_ps(m, _mm256_set1_ps(1.0));
+    let e = _mm256_sub_ps(ef, _mm256_and_ps(_mm256_set1_ps(1.0), mask));
+    let x0 = _mm256_add_ps(x0, tmp);
+    let p = _mm256_fmadd_ps(
+        _mm256_set1_ps(0.18256296349849254f32),
+        x0,
+        _mm256_set1_ps(1.0000000190281063f32),
+    );
+    let p = _mm256_fmadd_ps(p, x0, _mm256_set1_ps(1.0000000190281136f32));
+    let p = _mm256_mul_ps(x0, p);
+    let q = _mm256_fmadd_ps(
+        _mm256_set1_ps(0.049616247954120038f32),
+        x0,
+        _mm256_set1_ps(0.59923249590823520f32),
+    );
+    let q = _mm256_fmadd_ps(q, x0, _mm256_set1_ps(1.4999999999999927f32));
+    let q = _mm256_fmadd_ps(q, x0, _mm256_set1_ps(1.0f32));
+    let r = _mm256_div_ps(p, q);
+    _mm256_fmadd_ps(e, _mm256_set1_ps(0.69314718055994530941723212145818f32), r)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn swoosh_l_full_avx2(
+    quant: &[f32],
+    bias: &[f32],
+    out: &mut [f32],
+    sm: f32,
+    c0: f32,
+    k4: f32,
+    c5: f32,
+    global_offset: usize,
+) {
+    use std::arch::x86_64::*;
+    let n = quant.len();
+    let c = bias.len();
+    let smv = _mm256_set1_ps(sm);
+    let c0v = _mm256_set1_ps(c0);
+    let k4v = _mm256_set1_ps(k4);
+    let c5v = _mm256_set1_ps(c5);
+    let one = _mm256_set1_ps(1.0);
+    let infv = _mm256_set1_ps(f32::INFINITY);
+    let mut i = 0;
+    if c % 8 == 0 {
+        while i + 8 <= n {
+            let cb = (global_offset + i) % c;
+            let bv = _mm256_loadu_ps(bias.as_ptr().add(cb));
+            let qv = _mm256_loadu_ps(quant.as_ptr().add(i));
+            let y = _mm256_add_ps(bv, _mm256_mul_ps(qv, smv));
+            let z = _mm256_sub_ps(y, c0v);
+            let mul = _mm256_mul_ps(y, k4v);
+            let l = vlog8(_mm256_add_ps(vexp8(z), one));
+            let w = _mm256_blendv_ps(l, z, _mm256_cmp_ps::<_CMP_EQ_OQ>(l, infv));
+            let o = _mm256_sub_ps(_mm256_sub_ps(w, mul), c5v);
+            _mm256_storeu_ps(out.as_mut_ptr().add(i), o);
+            i += 8;
+        }
+    }
+    while i < n {
+        let y = bias[(global_offset + i) % c] + quant[i] * sm;
+        let z = y - c0;
+        let mul = y * k4;
+        let l = (z.exp() + 1.0).ln();
+        let w = if l == f32::INFINITY { z } else { l };
+        out[i] = (w - mul) - c5;
+        i += 1;
+    }
+}
+
 /// 融合 SwooshR：单 pass，读 x 写 out。NEON 4 宽 + 标量尾。
 pub fn swoosh_r(x: &[f32], out: &mut [f32], p: &SwooshParams) {
     assert_eq!(x.len(), out.len());
@@ -740,6 +865,15 @@ pub fn swoosh_l_full(
             i += 1;
         }
     }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+            unsafe {
+                swoosh_l_full_avx2(quant, bias, out, sm, c0, k4, c5, global_offset);
+            }
+            return;
+        }
+    }
     #[cfg(not(target_arch = "aarch64"))]
     for i in 0..n {
         let y = bias[(global_offset + i) % c] + quant[i] * sm;
@@ -1131,5 +1265,36 @@ mod tests {
         let want = std::f32::consts::LN_2 + 0.233261687;
         let got = swoosh_r_scalar(1.0, &p);
         assert!((got - want).abs() < 1e-5, "{got} vs {want}");
+    }
+
+    /// x86 AVX2 路径的 exp/log 必须与标量 libm 参考同量级（<1e-5 相对误差）。
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_l_full_accuracy() {
+        if !(std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma")) {
+            return;
+        }
+        let n = 4096usize;
+        let c = 16usize;
+        let quant: Vec<f32> = (0..n).map(|i| ((i as f32) * 0.37).sin() * 3.0).collect();
+        let bias: Vec<f32> = (0..c).map(|i| (i as f32) * 0.11 - 0.8).collect();
+        let (sm, c0, k4, c5) = (0.37f32, 4.0f32, 0.08f32, 0.035f32);
+        let mut got = vec![0f32; n];
+        unsafe {
+            swoosh_l_full_avx2(&quant, &bias, &mut got, sm, c0, k4, c5, 0);
+        }
+        let mut max_rel = 0f32;
+        for i in 0..n {
+            let y = bias[i % c] + quant[i] * sm;
+            let z = y - c0;
+            let mul = y * k4;
+            let l = (z.exp() + 1.0).ln();
+            let w = if l == f32::INFINITY { z } else { l };
+            let want = (w - mul) - c5;
+            let rel = (got[i] - want).abs() / want.abs().max(1e-3);
+            max_rel = max_rel.max(rel);
+        }
+        println!("avx2 max_rel={max_rel:.3e}");
+        assert!(max_rel < 1e-5, "AVX2 exp/log 误差过大: {max_rel}");
     }
 }

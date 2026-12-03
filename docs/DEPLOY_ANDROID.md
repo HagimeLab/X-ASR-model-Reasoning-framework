@@ -15,7 +15,7 @@
 | Rust | 1.80+ | `rustup target add aarch64-linux-android` |
 | NDK | r26+（r28c 实测） | 编译 `.so`；`scripts/build_android.*` 会自动找 `-Ndk` / `ANDROID_NDK_HOME` / Android SDK 里的 `ndk/` |
 | ONNX Runtime | **1.27.x（arm64-v8a）** | 运行时动态加载，框架不静态链接；ort crate 用的是 api-27 |
-| 模型包 | Release 里的 zip | `models/xasr-3840ms-int8`，170 MB，**不要打进 APK**；`scripts/fetch_model.*` 一键取 |
+| 模型包 | Release 里的 zip | `models/xasr-3840ms-int8-combo`，压缩包约 129 MB，**不要打进 APK**；`scripts/fetch_model.*` 一键取 |
 
 ---
 
@@ -223,5 +223,5 @@ ABI 没打进去或只打了 v7a。确认 `abiFilters "arm64-v8a"`、`jniLibs/ar
 2. `pwsh scripts/build_android.ps1 -Out <jniLibs>/arm64-v8a`
 3. 拷 ORT 1.27 `libonnxruntime.so` 同目录
 4. 拷 `android/XasrNative.java`（包名对齐）
-5. 把 `models/xasr-3840ms-int8` 四个文件下发到 `files/asr/xasr/`（首次启动下载 zip，校验 sha256）
+5. 把 `models/xasr-3840ms-int8-combo` 四个文件下发到 `files/asr/xasr/`（首次启动下载 zip，校验 sha256）
 6. `ensureLoaded` → `create(线程0, 批8, spin=true)` → `buildTrackCb(pcm, 18, cb)`

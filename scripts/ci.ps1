@@ -2,7 +2,7 @@
 #
 #   pwsh scripts/ci.ps1
 #   pwsh scripts/ci.ps1 -Strict                       # fmt 与 clippy 警告也阻断
-#   pwsh scripts/ci.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8 -Threads 6
+#   pwsh scripts/ci.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8-combo -Threads 6
 #
 param(
     [string]$Wav = "",
@@ -76,7 +76,7 @@ else { Write-Host "[FAIL] 编译失败" -ForegroundColor Red; $checkOut | Select
 # 5) 可选 L1
 if ($Wav) {
     Step "L1 parity"
-    if (-not $Models) { $Models = "models/xasr-3840ms-int8" }
+    if (-not $Models) { $Models = "models/xasr-3840ms-int8-combo" }
     if (-not (Test-Path -LiteralPath (Join-Path $Root $Models))) {
         Write-Host "[FAIL] 模型目录不存在：$Models（先跑 scripts/fetch_model.ps1，或用 -Models 指定）" -ForegroundColor Red
         $fail++

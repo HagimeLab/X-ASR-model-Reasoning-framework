@@ -25,7 +25,7 @@
 适用：同模型、同二进制、同线程数、只改代码不改图。
 
 ```powershell
-xasr-cli decode --models models/xasr-3840ms-int8 `
+xasr-cli decode --models models/xasr-3840ms-int8-combo `
   --wav ext_easy_60s.wav --ort onnxruntime.dll --threads 4 --tail-pad 2.1 `
   --dump-fbank f.bin --dump-enc e.bin --dump-tokens t.json --txt out.txt
 ```
@@ -145,7 +145,7 @@ xasr-cli decode --models models/xasr-3840ms-int8 `
 {
   "date": "2026-11-23",
   "tag": "combo-6t",
-  "model": {"package": "xasr-3840ms-int8", "encoder_sha256": "4afa7efd..."},
+  "model": {"package": "xasr-3840ms-int8-combo", "encoder_sha256": "5c186111..."},
   "binary": {"sha256": "...", "threads": 6},
   "device": {"name": "M600 Pro", "soc": "ums512", "online_cores": 12, "temp_start_c": 24.0},
   "accuracy": {"clips": 50, "minutes": 62.0, "micro_cer": 0.2106, "baseline_cer": 0.2112,
@@ -169,10 +169,10 @@ pwsh scripts/ci.ps1
 
 # L1（需要一段 16k 单声道 wav）
 pwsh scripts/parity.ps1 -Wav tests/data/ext_easy_60s.wav `
-  -Models models/xasr-3840ms-int8 -Threads 4 -Update
+  -Models models/xasr-3840ms-int8-combo -Threads 4 -Update
 
 # L2（把评测集准备好后）
-python experiments/tools/eval_vs_cloud.py --models models/xasr-3840ms-int8
+python experiments/tools/eval_vs_cloud.py --models models/xasr-3840ms-int8-combo
 
 # L3（设备端）
 adb shell "cd /data/local/tmp/xasr && ./xasr-cli decode --profile p.json ..."

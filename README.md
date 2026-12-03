@@ -14,8 +14,11 @@
 | 桌面 CLI | `xasr-cli`（约 2.3 MB） | 整段识别、整轨字幕、基准测试、对齐验证 |
 | Android JNI | `libxasr_jni.so`（约 1.6 MB）+ `XasrNative.java` | App 内离线字幕引擎，只支持 arm64-v8a |
 
-当前发布的模型包 `models/xasr-3840ms-int8` 只使用标准 ONNX 算子，**不需要注册任何自定义算子域**，
-拿到 ORT 1.27 就能直接跑。
+**当前生产模型是 `models/xasr-3840ms-int8-combo`（Swoosh 融合版）**：encoder 里 4 个 conv 簇和
+57 个 FFN 簇被折叠成 65 个 `com.xasr` 算子，图从 6,259 节点降到 5,604 节点，桌面 60 s 音频
+encode 快 23%，token 序列与文本和基础包完全一致。它要求运行时启用 `swoosh` 算子集（本仓库
+默认 feature 已包含）。`models/xasr-3840ms-int8`（基础包）同时保留：只用标准 ONNX 算子，
+拿到 ORT 1.27 就能跑，适合自行裁剪内核或换用其他运行时。
 
 ---
 
@@ -25,7 +28,7 @@
 |---|---|---|
 | Rust | 1.80+（stable） | `rustup` 安装即可；仓库 `rust-toolchain.toml` 只声明 stable 通道 |
 | ONNX Runtime | **1.27.x** | 运行时动态加载，框架不静态链接；64 位 |
-| 模型包 | `xasr-3840ms-int8` | 约 170 MB，走 GitHub Release，仓库不含权重 |
+| 模型包 | `xasr-3840ms-int8-combo` | 约 129 MB 压缩包，走 GitHub Release，仓库不含权重 |
 | Android NDK | r26+ | 仅编译 `.so` 时需要 |
 | ffmpeg | 任意较新版本 | 仅用于把 mp4/m4a 转成 16 kHz 单声道 wav |
 
@@ -42,20 +45,22 @@ pwsh scripts/fetch_model.ps1          # Windows
 ./scripts/fetch_model.sh              # macOS / Linux
 ```
 
-脚本会下载 Release 里的 zip，校验大小（169,811,057 B）与 SHA256，解压成
-`models/xasr-3840ms-int8/{encoder,decoder,joiner}.onnx + tokens.txt`，
+脚本会下载 Release 里的 zip，校验大小（128,876,791 B）与 SHA256，解压成
+`models/xasr-3840ms-int8-combo/{encoder,decoder,joiner}.onnx + tokens.txt`，
 再把 Release 附带的 `SHA256SUMS.txt` 取回来逐文件复核。校验不通过不会写盘；已有模型时直接跳过。
 
 模型包由 GitHub Release 分发（仓库不含权重），该 Release 下有 3 个资产：
 
 | 资产 | 内容 |
 |---|---|
-| `xasr-zh-en-zipformer2-chunk3840ms-int8mix-onnxsim.zip` | 四个模型文件，169,811,057 B |
+| `xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip` | 四个模型文件 + model_info，128,876,791 B |
 | `SHA256SUMS.txt` | 逐文件哈希，`fetch_model` 用它做二次校验 |
-| `model_info.txt` | 相对官方原版的改动口径，与 [`docs/MODELS.md`](./docs/MODELS.md) 一致 |
+| `model_info.txt` | 融合口径、规模与实测差异，与 [`docs/MODELS.md`](./docs/MODELS.md) 一致 |
 
-发布页：[model-xasr-zh-en-chunk3840ms-int8mix](https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/tag/model-xasr-zh-en-chunk3840ms-int8mix)。
+发布页：[model-xasr-zh-en-chunk3840ms-int8-combo](https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/tag/model-xasr-zh-en-chunk3840ms-int8-combo)。
 手动下载也可以，地址与逐文件校验值见 [`docs/MODELS.md`](./docs/MODELS.md)。
+基础包 `xasr-3840ms-int8`（169,811,057 B，无自定义算子）仍在
+[model-xasr-zh-en-chunk3840ms-int8mix](https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/tag/model-xasr-zh-en-chunk3840ms-int8mix) 发布页。
 
 ### 2. 编译
 
@@ -90,11 +95,11 @@ ffmpeg -i input.mp4 -ar 16000 -ac 1 -c:a pcm_s16le input16k.wav
 
 ```bash
 # 整段识别，出文本 + SRT
-xasr-cli decode --models models/xasr-3840ms-int8 --wav input16k.wav \
+xasr-cli decode --models models/xasr-3840ms-int8-combo --wav input16k.wav \
   --threads auto --txt out.txt --srt out.srt
 
 # 整轨字幕（与 App 的 buildTrackCb 同一条路径：切句 + 尾块自动补静音）
-xasr-cli track --models models/xasr-3840ms-int8 --wav input16k.wav \
+xasr-cli track --models models/xasr-3840ms-int8-combo --wav input16k.wav \
   --threads auto --txt out.json
 ```
 
@@ -113,7 +118,7 @@ xasr-cli track --models models/xasr-3840ms-int8 --wav input16k.wav \
 只想指定目录也行：
 
 ```bash
-xasr-cli decode --models models/xasr-3840ms-int8 --wav a.wav --ort /opt/onnxruntime/lib
+xasr-cli decode --models models/xasr-3840ms-int8-combo --wav a.wav --ort /opt/onnxruntime/lib
 ```
 
 ORT 官方包在 [onnxruntime releases](https://github.com/microsoft/onnxruntime/releases)（取 1.27.x 的
@@ -173,7 +178,7 @@ pwsh scripts/rename_jni_package.ps1 -Package com.your.app
 ```
 
 3. 把 `android/XasrNative.java` 拷进工程（包名与上一步一致），ORT 的 `libonnxruntime.so` 放同目录。
-4. 模型 170 MB 不要打进 APK：首次启动下载 zip → 解压到 `files/asr/xasr/` → 校验 SHA256。
+4. 模型约 129 MB（压缩包），不要打进 APK：首次启动下载 zip → 解压到 `files/asr/xasr/` → 校验 SHA256。
 5. 调用：
 
 ```java
@@ -212,26 +217,38 @@ let segs = sess.build_track_cb(&pcm, 18, |done, total| true)?;
 
 模块划分：`fbank`（kaldi 对齐）、`encoder`（会话与执行后端）、`transducer`（greedy 解码）、
 `stream`（流式 / 整轨）、`srt`（时间戳与断句）、`wav`（读取）、`device`（线程与大小核策略）。
-`xasr-kernels` 是可选的融合算子集合，发布模型不需要，默认 feature 全开也不影响加载标准模型。
+`xasr-kernels` 是 `com.xasr` 融合算子集合：生产包 combo 依赖其中的 `swoosh` 算子，
+基础包不需要。默认 feature 全开，加载基础包不受影响；要裁剪体积可以用
+`default-features = false` 再按需打开。
 
 ---
 
 ## 六、性能参考
 
-数据来自 M600 Pro（12 核：6×A55 + 6×A75，Android 11），60 s 中文口播，4 线程
-（`--threads auto` 在 12 核机落 6，数值同量级或略好）：
+**桌面 x86（12 核，`--threads 6`，60 s 英文音频，本仓库实测）**
+
+| 模型 | 加载 | fbank | encode | decode | 整段 | encode RTF |
+|---|---:|---:|---:|---:|---:|---:|
+| `xasr-3840ms-int8-combo`（生产） | 0.94~0.98 s | 26 ms | **663~687 ms** | 59 ms | **1.70~1.76 s** | **0.011** |
+| `xasr-3840ms-int8`（基础包） | 0.98~1.03 s | 25~27 ms | 852~884 ms | 55~60 ms | 1.92~2.00 s | 0.014 |
+
+两者 token 序列 321/321 完全相同、识别文本完全相同；融合包的时间戳有 21/321 处相差 1 帧（20 ms）。
+提速来自把 61 个 elementwise 簇折成单 pass，再配 AVX2 的 exp/log 向量化；没有 AVX2 的老 CPU
+会退回标量路径，融合包反而比基础包慢，这类机器直接用基础包。
+
+**移动端（M600 Pro，12 核 6×A55 + 6×A75，Android 11，60 s 中文口播）**
 
 | 配置 | 模型加载 | 整轨耗时 | RTF |
 |---|---:|---:|---:|
-| 3840 ms chunk + int8（当前模型） | 3.2 s | **7.2~7.4 s** | **0.12** |
-| 1920 ms chunk + int8（上一版） | 3.2 s | 8.3 s | 0.14 |
+| 3840 ms chunk + int8 基础包 | 3.2 s | 7.2~7.4 s | 0.12 |
+| 1920 ms chunk + int8 上一版 | 3.2 s | 8.3 s | 0.14 |
 
-两版输出互比 CER 1.67%（内容等价），encoder 逐位对齐通过。
+同构的 1920 融合包在真机上比基础包快 8~10%（`experiments/docs/EXPERIMENTS.md` 的 `enc_combo` 行）；
+3840 融合包的 NEON 路径代码相同，但**尚未在 M600 Pro 上复测**，上表暂列基础包数字。
 
-- 差距几乎全在 encoder（`decode` 两版都是 0.75~0.8 s）。
-- 桌面 x86 上同一模型 60 s 音频 encode 通常在 1 s 量级，取决于核数与 ORT 线程设置。
-- **加速来自模型导出与量化策略，不来自"用 Rust 重写"**：同模型下 Rust 与 sherpa-onnx
-  差距 ≤2%；chunk 加大、MatMul-int8/Conv-fp32 混合精度、onnxsim 才是主要来源。
+- 时间几乎全花在 encoder；`decode` 的 greedy 段只有 50~60 ms。
+- **加速来自模型导出、量化与图融合，不来自"用 Rust 重写"**：同模型下 Rust 与 sherpa-onnx
+  差距 ≤2%；chunk 加大、MatMul-int8/Conv-fp32 混合精度、onnxsim、Swoosh 融合才是主要来源。
   推导过程与实测边界见 [`experiments/docs/PERF_BOUNDARY.md`](./experiments/docs/PERF_BOUNDARY.md)。
 
 调参建议：
@@ -240,7 +257,7 @@ let segs = sess.build_track_cb(&pcm, 18, |done, total| true)?;
 |---|---|
 | 桌面离线 | `--threads auto` 或物理核数；`--join-threads 4` |
 | 手机 App | `threads=0`、`batch=8`、`spin=true`，大核亲和默认开 |
-| 跑不出参考值 | 先确认模型是 3840 那份、线程真的落成 `auto`、设备没被别的负载占着 |
+| 跑不出参考值 | 先确认用的是 combo 包、CPU 支持 AVX2（`--version` 里会打印）、线程真的落成 `auto`、设备没被别的负载占着 |
 
 ---
 
@@ -251,7 +268,7 @@ let segs = sess.build_track_cb(&pcm, 18, |done, total| true)?;
 | 层 | 内容 | 命令 |
 |---|---|---|
 | L0 | 编译 / 单测 / clippy | `pwsh scripts/ci.ps1` |
-| L1 | 同模型同线程逐位回归（fbank / encoder / tokens / 文本） | `pwsh scripts/parity.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8 -Threads 6 -Update` |
+| L1 | 同模型同线程逐位回归（fbank / encoder / tokens / 文本） | `pwsh scripts/parity.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8-combo -Threads 6 -Update` |
 | L2 | ≥50 条 / ≥60 分钟 / ≥5 域 的 CER | `python experiments/tools/eval_vs_cloud.py …` |
 | L3 | op 级 profile、CPU 秒、RSS、30 分钟稳定性 | `python experiments/tools/prof_sum.py …` |
 
@@ -320,7 +337,9 @@ models/                  模型权重，gitignore，走 Release 分发
 - 无 VAD；静音占比低，切段反而伤精度，已判定不做。
 - 实时字幕不可行（160 ms 流式 RTF 约 2.0），产品形态是整段出字幕。
 - 精度弱项：快语速喜剧 / 俚语、纯音乐等域外内容。
-- 性能结论主要来自一台 M600 Pro；8 核与带 i8mm 的机型未做设备矩阵验证。
+- 性能结论主要来自一台 M600 Pro 与一台 12 核 x86；8 核、带 i8mm 的机型未做设备矩阵验证。
+- 3840 融合包尚未在 M600 Pro 上复测；x86 上不支持 AVX2 的机器会自动退回标量路径，融合包比基础包慢。
+- 融合包与基础包在 x86 上 token 与文本一致，但时间戳有少量 ±1 帧抖动，需要绝对时间轴稳定的场景请用基础包做基线。
 - macOS 走同一套源码，未在真机验证。
 
 ## 许可

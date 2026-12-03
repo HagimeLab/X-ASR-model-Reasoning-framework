@@ -1,7 +1,7 @@
 # L1 数值回归：同模型 / 同二进制 / 同线程，比较 fbank、encoder、tokens
 #
-#   pwsh scripts/parity.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8 -Threads 6 -Update
-#   pwsh scripts/parity.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8 -Threads 6
+#   pwsh scripts/parity.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8-combo -Threads 6 -Update
+#   pwsh scripts/parity.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8-combo -Threads 6
 #
 # -Update 写基线；不带 -Update 则与基线比对（任何差异返回非零）。
 # ONNX Runtime 与 xasr-cli 默认自动查找，也可用 -Ort / -Exe 指定。

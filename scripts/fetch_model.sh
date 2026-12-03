@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 下载生产模型包并解压到 models/（约 170 MB，走 GitHub Release 资产）
+# 下载生产模型包并解压到 models/（约 129 MB，走 GitHub Release 资产）
 #
 #   ./scripts/fetch_model.sh
 #   ./scripts/fetch_model.sh --force
@@ -9,10 +9,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="${ROOT}/models/xasr-3840ms-int8"
-URL="https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/model-xasr-zh-en-chunk3840ms-int8mix/xasr-zh-en-zipformer2-chunk3840ms-int8mix-onnxsim.zip"
-SHA="0f7c9c45e5aeb2081718ca650b0cd1f6feae7144c349a829ecdebdb1d73edc33"
-SIZE=169811057
+OUT="${ROOT}/models/xasr-3840ms-int8-combo"
+URL="https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/model-xasr-zh-en-chunk3840ms-int8-combo/xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip"
+SHA="c0da9e444de7eda7c4b83a0cc6a481b99660b029b282812988f804145fa2a1fd"
+SIZE=128876791
 FORCE=0
 
 while [ $# -gt 0 ]; do
@@ -36,7 +36,7 @@ if [ "$FORCE" -eq 0 ] && have_all; then
   exit 0
 fi
 
-CACHE="${TMPDIR:-/tmp}/xasr-zh-en-chunk3840ms-int8mix.zip"
+CACHE="${TMPDIR:-/tmp}/xasr-zh-en-chunk3840ms-int8-combo.zip"
 
 if [ "$FORCE" -eq 1 ] || [ ! -f "$CACHE" ] || [ "$(wc -c < "$CACHE")" -ne "$SIZE" ]; then
   echo "下载 $URL"

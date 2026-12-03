@@ -3,7 +3,7 @@
 #   pwsh scripts/models_manifest.ps1                 # 扫描 models/*，写入 docs/models_manifest.json
 #   pwsh scripts/models_manifest.ps1 -Verify         # 按清单校验现有文件
 #   pwsh scripts/models_manifest.ps1 -Markdown       # 打印可粘贴的 Markdown 表格
-#   pwsh scripts/models_manifest.ps1 -Package xasr-3840ms-int8
+#   pwsh scripts/models_manifest.ps1 -Package xasr-3840ms-int8-combo
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [string]$Out = "",
@@ -20,7 +20,8 @@ $filesOfInterest = @("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"
 
 function Get-Role([string]$name) {
     switch -Wildcard ($name) {
-        "*3840*" { return "生产：3840ms chunk + int8 混合精度 + onnxsim" }
+        "*3840*combo*" { return "生产：3840ms chunk + int8 + Swoosh 融合（需 swoosh feature）" }
+        "*3840*" { return "基础包：3840ms chunk + int8 混合精度 + onnxsim（无自定义算子）" }
         "*1920*" { return "历史基线：1920ms chunk" }
         default  { return "未分类" }
     }

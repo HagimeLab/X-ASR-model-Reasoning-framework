@@ -88,9 +88,9 @@ xasr-cli — X-ASR（Zipformer-Transducer）端侧离线语音识别 / 字幕
   --abatch / --env-pool 实验开关，默认关
 
 示例:
-  xasr-cli track  --models models/xasr-3840ms-int8 --wav 60s.wav --txt out.json
-  xasr-cli decode --models models/xasr-3840ms-int8 --wav 60s.wav --srt out.srt
-  xasr-cli decode --models models/xasr-3840ms-int8 --wav a.wav --ort /opt/onnxruntime/lib
+  xasr-cli track  --models models/xasr-3840ms-int8-combo --wav 60s.wav --txt out.json
+  xasr-cli decode --models models/xasr-3840ms-int8-combo --wav 60s.wav --srt out.srt
+  xasr-cli decode --models models/xasr-3840ms-int8-combo --wav a.wav --ort /opt/onnxruntime/lib
 
 其他:
   -h, --help     显示本帮助

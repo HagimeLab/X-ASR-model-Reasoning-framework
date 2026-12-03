@@ -7,7 +7,7 @@
 # 不依赖本机绝对路径，clone 到任何机器都能跑。
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
-    [string]$Models = "models/xasr-3840ms-int8",
+    [string]$Models = "models/xasr-3840ms-int8-combo",
     [string]$Ort = "",
     [switch]$Android,
     [switch]$RequireBuild
