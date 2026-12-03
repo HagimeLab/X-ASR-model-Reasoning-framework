@@ -29,11 +29,27 @@ param(
     [string]$Cmd = "track",
     [switch]$Build,
     [switch]$NoPush,
-    [string]$Bin = "C:\xasr-target\aarch64-linux-android\release\xasr-cli"   # 本地 Android CLI 路径（推送用）
+    [string]$Bin = ""   # 本地 Android CLI 路径；空则用 $env:XASR_ANDROID_CLI 或 cargo 解析出的 target dir
 )
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
+
+if (-not $Bin) {
+    if ($env:XASR_ANDROID_CLI) {
+        $Bin = $env:XASR_ANDROID_CLI
+    } else {
+        $td = ""
+        try {
+            $meta = (& cargo metadata --no-deps --format-version 1 2>$null) | ConvertFrom-Json
+            if ($meta) { $td = $meta.target_directory }
+        } catch { }
+        if (-not $td) {
+            $td = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo "target" }
+        }
+        $Bin = Join-Path $td "aarch64-linux-android/release/xasr-cli"
+    }
+}
 
 function AdbShell([string]$cmd) {
     $out = & adb -s $script:serial shell $cmd 2>&1

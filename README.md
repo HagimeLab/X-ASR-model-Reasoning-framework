@@ -71,17 +71,32 @@ cargo build --release -p xasr-cli
 
 Windows 分两种情况：
 
-- **装了 Visual Studio Build Tools**（默认 MSVC 工具链）：上面的命令直接可用。
+- **装了 Visual Studio Build Tools**（默认 MSVC 工具链）：上面的命令直接可用，不需要任何本机配置。
 - **没有 MSVC**：用 GNU 工具链 + MinGW，步骤是
   ```powershell
   rustup override set stable-x86_64-pc-windows-gnu
-  # 按 .cargo/config.example.toml 填本机 MinGW 的 gcc 路径，另存为 .cargo/config.toml
+  # 让脚本探测本机 MinGW/NDK/ORT 并写入当前会话
+  pwsh scripts/dev-env.ps1 -Apply
   ```
-  如果 MinGW 的 `ld` 因为仓库路径含中文而报错，在同一个文件里加
-  `[build] target-dir = "C:/xasr-target"`，把产物放到纯 ASCII 路径下。
+  也可以不用脚本，自己设等价的环境变量：
+  ```powershell
+  $env:CARGO_TARGET_DIR = "D:/build/xasr-target"                       # 可选：放到纯 ASCII 路径
+  $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "C:/path/to/mingw64/bin/x86_64-w64-mingw32-gcc.exe"
+  $env:ORT_DYLIB_PATH = "C:/path/to/onnxruntime.dll"
+  ```
+  仓库本身不依赖任何本机绝对路径；`.cargo/config.toml` 只在想长期固定这些值时才有用（模板：`.cargo/config.example.toml`，不入库）。
 
-`.cargo/config.toml` 是**本机覆盖文件，不入库**；模板在 `.cargo/config.example.toml`。
-Linux / macOS 不需要这个文件。
+常用环境变量一览：
+
+| 变量 | 作用 | 谁用 |
+|---|---|---|
+| `CARGO_TARGET_DIR` | 构建产物目录（路径含中文时指到 ASCII 目录） | cargo |
+| `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER` | Windows GNU 的 linker | cargo |
+| `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` | Android 交叉编译 linker | cargo / `build_android.*` |
+| `ORT_DYLIB_PATH` | onnxruntime 动态库或所在目录 | `xasr-cli` / JNI |
+| `XASR_JNI_PACKAGE` / `XASR_JNI_CLASS` | 生成 JNI 符号用的包名/类名（默认 `com.fan.shuatiku` / `XasrNative`） | `xasr-jni` 构建 |
+
+`pwsh scripts/dev-env.ps1` / `source scripts/dev-env.sh` 会按本机情况把上面几项探测好。
 
 ### 3. 准备音频
 
@@ -170,14 +185,16 @@ xasr-cli <decode|stream|track> --models <dir> --wav <16k.wav> [选项]
 **完整流程、Gradle 配置、Java 调用、调参、排错见 [`docs/DEPLOY_ANDROID.md`](./docs/DEPLOY_ANDROID.md)**，这里只列五步：
 
 ```powershell
-# 1. 编 .so 到 jniLibs（脚本自动找 NDK；也可 -Ndk 指定）
-pwsh scripts/build_android.ps1 -Out app/src/main/jniLibs/arm64-v8a
+# 1. 告诉构建脚本你的包名/类名（JNI 符号按它生成，源码不用改）
+$env:XASR_JNI_PACKAGE = "com.your.app"
+$env:XASR_JNI_CLASS   = "XasrNative"
 
-# 2. 换包名（JNI 符号默认硬绑 com.fan.shuatiku.XasrNative，改完要重编 .so）
-pwsh scripts/rename_jni_package.ps1 -Package com.your.app
+# 2. 编 .so 到 jniLibs（脚本自动找 NDK；也可 -Ndk 指定）
+pwsh scripts/build_android.ps1 -Out app/src/main/jniLibs/arm64-v8a
 ```
 
-3. 把 `android/XasrNative.java` 拷进工程（包名与上一步一致），ORT 的 `libonnxruntime.so` 放同目录。
+3. 把 `android/XasrNative.java` 拷进工程，改 `package` / 类名与上面两个变量一致；
+   ORT 的 `libonnxruntime.so` 放同目录。
 4. 模型约 129 MB（压缩包），不要打进 APK：首次启动下载 zip → 解压到 `files/asr/xasr/` → 校验 SHA256。
 5. 调用：
 
@@ -322,12 +339,16 @@ crates/xasr-kernels/     com.xasr 融合算子（可选，发布模型不需要�
 crates/xasr-cli/         桌面 CLI 与诊断 examples
 crates/xasr-jni/         Android JNI（导出 create/feed/finish/buildTrackCb/cut/reset/destroy）
 android/                 Java 桥 XasrNative.java，可直接拷进 App 工程
-scripts/                 fetch_model / setup-env / build_android / parity / ci / models_manifest
+scripts/                 fetch_model / setup-env / dev-env / build_android / parity / ci / models_manifest
 docs/                    MODELS / DEPLOY_ANDROID / ACCEPTANCE / INVARIANTS / ROADMAP / RELEASES
 experiments/             实验脚本与实验记录（部署不需要，见 experiments/README.md）
 tests/golden/            L1 逐位回归基线（只存哈希）
 models/                  模型权重，gitignore，走 Release 分发
 ```
+
+> `experiments/` 下的脚本是当时的实验留存，里面保留了那台机器的绝对路径
+> （如 `C:/xasr-target/...`、Python 环境里的 ORT 路径），只作复现记录，不参与构建。
+> 构建与部署只依赖 `crates/`、`scripts/`、`docs/`；这些地方不含任何本机绝对路径。
 
 文档索引：
 

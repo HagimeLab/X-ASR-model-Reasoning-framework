@@ -5,8 +5,9 @@ import android.content.Context;
 /**
  * X-ASR 端侧推理框架（Rust）的 JNI 桥，对应 crates/xasr-jni。
  *
- * <p><b>包名不能随便改</b>：原生符号是 {@code Java_com_fan_shuatiku_XasrNative_*}，
- * 换包名要用 {@code scripts/rename_jni_package.ps1} 同时改 Rust 与 Java 再重编 .so。
+ * <p><b>包名/类名可改</b>：原生符号在编译 .so 时按环境变量 {@code XASR_JNI_PACKAGE} /
+ * {@code XASR_JNI_CLASS} 生成（默认即 {@code com.fan.shuatiku.XasrNative}）。
+ * 换包名时：改本文件首行 {@code package} 与类名，再设同名变量重编 .so 即可。
  *
  * <p>所有方法都是同步阻塞的，调用方必须放到后台线程（录音采集线程除外，feed 很快）。
  * 句柄语义：{@link #create} 返回非 0 即成功，必须配对 {@link #destroy}。

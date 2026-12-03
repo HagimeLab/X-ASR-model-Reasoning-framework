@@ -2,20 +2,41 @@
 #
 #   cp .cargo/config.example.toml .cargo/config.toml
 #
-# 只在需要时改：默认配置对绝大多数机器（Windows MSVC / Linux / macOS）开箱可编译。
+# 优先建议用环境变量（不动仓库文件、换机器不用改）：
+#
+#   pwsh scripts/dev-env.ps1 -Apply      # Windows：自动探测并写入当前会话
+#   source scripts/dev-env.sh            # macOS / Linux
+#
+# 对应的 cargo 原生变量：
+#   CARGO_TARGET_DIR                              构建产物目录
+#   CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER     Windows GNU 工具链的 linker
+#   CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER     Android 交叉编译 linker
+#   CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS  Android API level（-Clink-arg=...）
+#   ORT_DYLIB_PATH                                onnxruntime 动态库（运行期用）
+#   XASR_JNI_PACKAGE / XASR_JNI_CLASS             JNI 符号的包名/类名（编译 .so 时用）
+#
+# 下面只有三类情况才需要真的写进 config.toml：
+#   1) 想长期固定产物目录 / linker，不想每次开终端设变量
+#   2) 使用 Windows GNU 工具链，且本机 MinGW 不在 PATH
+#   3) 手动（不走 scripts/build_android.*）交叉编译 Android
+#
+# 注意：Windows 上装了 Visual Studio Build Tools（默认 MSVC）时，本文件完全不需要。
 
-# --- 可选：构建产物放到仓库外（MinGW 的 ld 打不开含中文的路径时必开）---
+# --- 可选：构建产物放到仓库外 ---
+# 仓库路径含中文/空格时 MinGW 的 ld 会报错，指到纯 ASCII 目录即可。
+# 路径按自己的机器改，不要照抄注释里的例子。
 # [build]
-# target-dir = "C:/xasr-target"
+# target-dir = "D:/build/xasr-target"
 
 # --- Windows + GNU 工具链（没有 MSVC 时）---
-# 先 rustup override set stable-x86_64-pc-windows-gnu，再填本机 MinGW 的 gcc 路径：
+# 先 rustup override set stable-x86_64-pc-windows-gnu，再把下面换成自己的 MinGW gcc：
 # [target.x86_64-pc-windows-gnu]
-# linker = "C:\\Strawberry\\c\\bin\\x86_64-w64-mingw32-gcc.exe"
+# linker = "C:/path/to/mingw64/bin/x86_64-w64-mingw32-gcc.exe"
 
 # --- Android 交叉编译 ---
-# 一般不用手改：scripts/build_android.ps1 / .sh 会自己把 NDK clang 传给 cargo。
-# 只想手动 cargo build 时才需要下面这段：
+# 一般不用手改：scripts/build_android.ps1 / .sh 会自己找 NDK，并把 clang 通过
+# CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER 传给 cargo。
+# 只有手动 cargo build --target aarch64-linux-android 时才需要下面这段：
 # [target.aarch64-linux-android]
 # linker = "/path/to/android-ndk/toolchains/llvm/prebuilt/<host>/bin/clang"
 # rustflags = ["-Clink-arg=--target=aarch64-linux-android30"]

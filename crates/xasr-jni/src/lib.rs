@@ -1,13 +1,28 @@
-//! JNI 桥：给 GIme 的 `AsrEngine` 调用。
+//! JNI 桥：Java 侧 `native` 方法 → Rust。
 //!
-//! Java 侧契约（`com.fan.shuatiku.XasrNative`）：
+//! **包名不写死在源码里**：导出符号由 `build.rs` 按构建时的环境变量生成
+//!
+//! - `XASR_JNI_PACKAGE`（默认 `com.fan.shuatiku`）
+//! - `XASR_JNI_CLASS`（默认 `XasrNative`）
+//!
+//! 所以接自己的 App 时不用改 Rust 代码，构建前设好这两个变量即可：
+//!
+//! ```powershell
+//! $env:XASR_JNI_PACKAGE = "com.example.asr"; $env:XASR_JNI_CLASS = "NativeAsr"
+//! pwsh scripts/build_android.ps1 -Out app/src/main/jniLibs/arm64-v8a
+//! ```
+//!
+//! Java 侧契约（方法名固定，类名/包名可换）：
 //! ```java
-//! static native long create(String modelDir, String ortLibPath, int threads);
+//! static native long create(String modelDir, String ortLibPath, int threads, int batch, boolean spin);
 //! static native String feed(long handle, float[] pcm);   // 返回当前整句累积文本
 //! static native String finish(long handle);
 //! static native void reset(long handle);
 //! static native void destroy(long handle);
 //! ```
+//!
+//! 下面的 `imp_*` 是实现体；对外的 `Java_<pkg>_<Class>_<method>` 壳子由
+//! `build.rs` 生成后 `include!` 进来（见文件末尾）。
 //!
 //! 设计要点：
 //! - handle 是 `Box::into_raw` 的裸指针，Java 侧必须配对调用 destroy
@@ -83,8 +98,7 @@ fn jstr(env: &mut JNIEnv, s: String) -> jstring {
 }
 
 /// 初始化 ORT（进程内只做一次）。
-#[no_mangle]
-pub extern "system" fn Java_com_fan_shuatiku_XasrNative_initOrt(
+pub(crate) extern "system" fn imp_init_ort(
     mut env: JNIEnv,
     _class: JClass,
     lib_path: JString,
@@ -99,8 +113,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_initOrt(
     }
 }
 
-#[no_mangle]
-pub extern "system" fn Java_com_fan_shuatiku_XasrNative_create(
+pub(crate) extern "system" fn imp_create(
     mut env: JNIEnv,
     _class: JClass,
     model_dir: JString,
@@ -189,8 +202,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_create(
     }
 }
 
-#[no_mangle]
-pub extern "system" fn Java_com_fan_shuatiku_XasrNative_feed(
+pub(crate) extern "system" fn imp_feed(
     mut env: JNIEnv,
     _class: JClass,
     handle: jlong,
@@ -221,8 +233,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_feed(
 }
 
 /// 开关大核亲和（默认开）。须在 create 之前调用；返回之前的值。
-#[no_mangle]
-pub extern "system" fn Java_com_fan_shuatiku_XasrNative_setPinAffinity(
+pub(crate) extern "system" fn imp_set_pin_affinity(
     _env: JNIEnv,
     _class: JClass,
     on: jboolean,
@@ -230,8 +241,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_setPinAffinity(
     PIN_ENABLED.swap(on != 0, Ordering::Relaxed) as jboolean
 }
 
-#[no_mangle]
-pub extern "system" fn Java_com_fan_shuatiku_XasrNative_finish(
+pub(crate) extern "system" fn imp_finish(
     mut env: JNIEnv,
     _class: JClass,
     handle: jlong,
@@ -252,8 +262,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_finish(
 
 /// 同上，但每推进约 2 秒音频调用一次 `cb.onProgress(done, total)`（前台进度条用）。
 /// 回调返回 false 表示取消，立即停止识别。
-#[no_mangle]
-pub extern "system" fn Java_com_fan_shuatiku_XasrNative_buildTrackCb(
+pub(crate) extern "system" fn imp_build_track_cb(
     mut env: JNIEnv,
     _class: JClass,
     handle: jlong,
@@ -332,8 +341,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_buildTrackCb(
 
 /// 整段批量生成字幕轨（离线用，对应 GIme 的 TrackBuilder）。
 /// 返回 JSON: [{"s":秒,"e":秒,"t":文本}, ...]
-#[no_mangle]
-pub extern "system" fn Java_com_fan_shuatiku_XasrNative_buildTrack(
+pub(crate) extern "system" fn imp_build_track(
     mut env: JNIEnv,
     _class: JClass,
     handle: jlong,
@@ -399,12 +407,7 @@ fn json_escape(s: &str) -> String {
 }
 
 /// 字幕换行：只推进当前句起点，保留 encoder/decoder 状态。
-#[no_mangle]
-pub extern "system" fn Java_com_fan_shuatiku_XasrNative_cut(
-    _env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-) {
+pub(crate) extern "system" fn imp_cut(_env: JNIEnv, _class: JClass, handle: jlong) {
     if handle == 0 {
         return;
     }
@@ -412,12 +415,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_cut(
     session.sess.mark_utterance();
 }
 
-#[no_mangle]
-pub extern "system" fn Java_com_fan_shuatiku_XasrNative_reset(
-    _env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-) {
+pub(crate) extern "system" fn imp_reset(_env: JNIEnv, _class: JClass, handle: jlong) {
     if handle == 0 {
         return;
     }
@@ -425,12 +423,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_reset(
     let _ = session.sess.reset();
 }
 
-#[no_mangle]
-pub extern "system" fn Java_com_fan_shuatiku_XasrNative_destroy(
-    _env: JNIEnv,
-    _class: JClass,
-    handle: jlong,
-) {
+pub(crate) extern "system" fn imp_destroy(_env: JNIEnv, _class: JClass, handle: jlong) {
     if handle == 0 {
         return;
     }
@@ -463,3 +456,6 @@ fn log_write(prio: i32, msg: &str) {
         }
     }
 }
+
+// 由 build.rs 生成：Java_<XASR_JNI_PACKAGE>_<XASR_JNI_CLASS>_*，内部转调 imp_*
+include!(concat!(env!("OUT_DIR"), "/jni_exports.rs"));

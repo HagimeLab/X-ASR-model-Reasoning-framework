@@ -112,13 +112,19 @@ sha256 0f7c9c45e5aeb2081718ca650b0cd1f6feae7144c349a829ecdebdb1d73edc33
 
 `android/XasrNative.java` 是这份 `.so` 的完整绑定，直接拷进工程。
 
-**注意包名耦合**：原生符号是按 `com.fan.shuatiku.XasrNative` 编出来的（`Java_com_fan_shuatiku_XasrNative_create`，共 10 个导出）。
-要么把类放在这个包下，要么用脚本改成你自己的：
+**包名不写死在源码里**：10 个原生符号由 `crates/xasr-jni/build.rs` 按构建时的
+`XASR_JNI_PACKAGE` / `XASR_JNI_CLASS` 生成（默认 `com.fan.shuatiku.XasrNative`）。
 
 ```powershell
-pwsh scripts/rename_jni_package.ps1 -Package com.your.app
-# 改 Rust 里的 10 个符号前缀 + Java 的 package 行，然后重新编译 .so
+$env:XASR_JNI_PACKAGE = "com.your.app"
+$env:XASR_JNI_CLASS   = "XasrNative"
+pwsh scripts/build_android.ps1 -Out app/src/main/jniLibs/arm64-v8a
+# 产物里就是 Java_com_your_app_XasrNative_create 等 10 个符号
 ```
+
+接别人的工程时只改这两个变量 + Java 文件的 `package`/类名，不需要动 Rust 源码。
+历史上那个 `scripts/rename_jni_package.ps1` 现在只是个辅助：帮你改 `android/XasrNative.java`
+的包名，并提示构建要用的变量。
 
 ### 4.2 加载 + 建会话
 
@@ -199,7 +205,9 @@ M600 Pro（12 核：A55×6 + A75×6，Android 11）上，60 s 中文口播：
 ABI 没打进去或只打了 v7a。确认 `abiFilters "arm64-v8a"`、`jniLibs/arm64-v8a/libxasr_jni.so` 存在。
 
 **`java.lang.UnsatisfiedLinkError: No implementation found for ... XasrNative.create`**
-包名/类名对不上原生符号。用 `scripts/rename_jni_package.ps1` 统一改，或把类放回 `com.fan.shuatiku`。
+包名/类名与编译 `.so` 时的 `XASR_JNI_PACKAGE` / `XASR_JNI_CLASS` 对不上。
+用 `llvm-nm -D libxasr_jni.so | grep Java_` 看实际符号，再按符号调整 Java 的 `package`/类名，
+或设好变量重新编 `.so`。
 
 **`initOrt` 返回 `ERR ...`**
 `libonnxruntime.so` 路径不对或版本低于 1.27。框架用 `load-dynamic` 加载，必须是 1.27+ 的 Android 包，
