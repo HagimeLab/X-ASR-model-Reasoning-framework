@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check-test:
+    name: fmt / clippy / test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      # 只阻断 error；warning 留给本地 `pwsh scripts/ci.ps1 -Strict`
+      - name: Clippy
+        run: cargo clippy --workspace --lib --bins --tests
+
+      # 纯单元测试：device / stream / swoosh，不依赖模型与 ORT 动态库
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Check (lib / bins / tests)
+        run: cargo check --workspace --lib --bins --tests

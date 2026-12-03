@@ -1,5 +1,9 @@
 # X-ASR 端侧推理框架
 
+[![CI](https://github.com/HagimeLab/xasr-onnx-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/HagimeLab/xasr-onnx-rs/actions/workflows/ci.yml)
+
+**简体中文** | [English](./README_EN.md)
+
 基于 **Rust + ONNX Runtime** 的流式 Zipformer-Transducer 离线语音识别 / 字幕框架。
 输入 16 kHz 单声道 wav，输出文本（5000 词表，含中英文标点 token）与字级时间戳，整条链路本地跑完，不联网：
 
