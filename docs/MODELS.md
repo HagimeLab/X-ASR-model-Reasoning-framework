@@ -67,6 +67,13 @@ x86 上 `SwooshLFull` 的 exp/log 走 AVX2 向量化（`crates/xasr-kernels/src/
 CPU 不支持 AVX2/FMA 时退回标量 libm，融合包会比基础包慢，这类机器直接用基础包。
 ARM 上走 NEON 路径，常量与 ORT MLAS 同源。
 
+### 复现
+
+融合是纯图手术，不碰权重：把 `experiments/tools/extract_swoosh_full.py` 与
+`fuse_swoosh_combo.py` 顶部的 `MODEL` / `CLUSTERS` / `OUT` 三个常量指到基础包 encoder
+和临时目录，先导出簇、再融合，产出就是这个 encoder。两份脚本的路径是 1920 时代的硬编码，
+改路径即可复用；簇模式必须仍是 57×10 节点 + 4×12 节点，否则说明导出方式变了、不能套用。
+
 ### 为什么是 3840 ms chunk
 
 同一份权重、同一个二进制，只把 chunk 从 1920 ms 换成 3840 ms 并补 onnxsim，
