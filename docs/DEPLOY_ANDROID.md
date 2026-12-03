@@ -90,7 +90,7 @@ android {
 ```
 
 ```bash
-curl -L -o xasr.zip https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/\
+curl -L -o xasr.zip https://github.com/HagimeLab/xasr-onnx-rs/releases/download/\
 model-xasr-zh-en-chunk3840ms-int8mix/xasr-zh-en-zipformer2-chunk3840ms-int8mix-onnxsim.zip
 # zip 内 4 个文件在根目录，解压到 files/asr/xasr/
 ```

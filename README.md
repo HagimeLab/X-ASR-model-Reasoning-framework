@@ -57,10 +57,10 @@ pwsh scripts/fetch_model.ps1          # Windows
 | `SHA256SUMS.txt` | 逐文件哈希，`fetch_model` 用它做二次校验 |
 | `model_info.txt` | 融合口径、规模与实测差异，与 [`docs/MODELS.md`](./docs/MODELS.md) 一致 |
 
-发布页：[model-xasr-zh-en-chunk3840ms-int8-combo](https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/tag/model-xasr-zh-en-chunk3840ms-int8-combo)。
+发布页：[model-xasr-zh-en-chunk3840ms-int8-combo](https://github.com/HagimeLab/xasr-onnx-rs/releases/tag/model-xasr-zh-en-chunk3840ms-int8-combo)。
 手动下载也可以，地址与逐文件校验值见 [`docs/MODELS.md`](./docs/MODELS.md)。
 基础包 `xasr-3840ms-int8`（169,811,057 B，无自定义算子）仍在
-[model-xasr-zh-en-chunk3840ms-int8mix](https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/tag/model-xasr-zh-en-chunk3840ms-int8mix) 发布页。
+[model-xasr-zh-en-chunk3840ms-int8mix](https://github.com/HagimeLab/xasr-onnx-rs/releases/tag/model-xasr-zh-en-chunk3840ms-int8mix) 发布页。
 
 ### 2. 编译
 

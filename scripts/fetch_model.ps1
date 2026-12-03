@@ -8,7 +8,7 @@
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [string]$OutDir = "models/xasr-3840ms-int8-combo",
-    [string]$Url = "https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/model-xasr-zh-en-chunk3840ms-int8-combo/xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip",
+    [string]$Url = "https://github.com/HagimeLab/xasr-onnx-rs/releases/download/model-xasr-zh-en-chunk3840ms-int8-combo/xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip",
     [string]$Sha256 = "32557e76cb6fb62783d3217c941749f9361de8f3c479be2cd5fb0609e4847a6e",
     [long]$Size = 128877185,
     [switch]$Force

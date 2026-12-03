@@ -11,7 +11,7 @@ pwsh scripts/fetch_model.ps1        # Windows
 ```
 
 默认拉**生产包 combo**。发布页：
-[`model-xasr-zh-en-chunk3840ms-int8-combo`](https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/tag/model-xasr-zh-en-chunk3840ms-int8-combo)。
+[`model-xasr-zh-en-chunk3840ms-int8-combo`](https://github.com/HagimeLab/xasr-onnx-rs/releases/tag/model-xasr-zh-en-chunk3840ms-int8-combo)。
 该 Release 有 3 个资产：
 
 | 资产 | 用途 |
@@ -23,7 +23,7 @@ pwsh scripts/fetch_model.ps1        # Windows
 不想用脚本时手动来（zip 内文件在根目录）：
 
 ```bash
-curl -L -o xasr.zip https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/\
+curl -L -o xasr.zip https://github.com/HagimeLab/xasr-onnx-rs/releases/download/\
 model-xasr-zh-en-chunk3840ms-int8-combo/xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip
 unzip xasr.zip -d models/xasr-3840ms-int8-combo
 # 再按下表核对四个文件的 SHA256（SHA256SUMS.txt 是三列：hash、文件名、字节数）
@@ -91,7 +91,7 @@ CLI 的 `decode` 才需要手动 `--tail-pad`。
 ## 二、基础包：`xasr-3840ms-int8`（无自定义算子）
 
 给两类场景留的退路：自行裁剪内核 / 换其他 ONNX 运行时 / CPU 不支持 AVX2。
-发布页：[`model-xasr-zh-en-chunk3840ms-int8mix`](https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/tag/model-xasr-zh-en-chunk3840ms-int8mix)。
+发布页：[`model-xasr-zh-en-chunk3840ms-int8mix`](https://github.com/HagimeLab/xasr-onnx-rs/releases/tag/model-xasr-zh-en-chunk3840ms-int8mix)。
 
 | 项 | 值 |
 |---|---|
