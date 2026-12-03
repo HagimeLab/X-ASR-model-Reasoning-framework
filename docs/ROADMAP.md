@@ -65,10 +65,12 @@
 
 | 方向 | 预期 | 状态 | 前置条件 |
 |---|---|---|---|
-| 识别期停渲染 | 1.77×（实测） | 未做 | UI 架构改动；先做 30 分钟稳定性 |
+| 识别期停渲染 | 1.77×（23.7 实测）；**11-26 已实现两档自动化（GIme RenderGuard）**：熄屏/后台挂起 WebView+timer；亮屏空闲 2min 自动伪熄屏黑页（触摸即退）。真机验证：静止队列页三态 rtf 均 0.15~0.16（收益在噪声内）；持续滑动列表 rtf 0.190，伪熄屏回收至 0.152（−20%）。**收益前提是页面在 actively 渲染**，静止页无差 | 已实现待 L3 长跑；视频播放态（23.7 的 0.298 场景）未复测 |
+| 大核亲和（worker 钉 A75 / App 内只钉调用线程） | **实测 ≈0，默认关（11-24）**：4T base 0.130 vs pin 0.131（+0.8%）；2T 全钉 A75 0.168 vs 0.169（−0.6%）；均在噪声内。机制验证通过（B≈C、线程继承 cpus=[6,7]）；M600 Pro 可用 cpuset 仅 0-7，大核只有 2 个，EAS 已把忙线程放对地方 | 其他机型可用 `setPinAffinity(true)` 验证；CLI `--pin` 保留作诊断 |
+| joiner 三件套（QGemm 预打包 / 多线程 / 自适应批）+ env-pool | **11-24 实测**：decode（离线整批）jt1 779ms → jt2 ~540（−31%）→ jt4 435（−44%），e2e −3.9%，全部逐位；track（App 交错管线）jt4 +10%、jt2 中性 | CLI 采纳 `--join-threads`（离线 decode 场景）；App 维持 jt1，jt2 待 App 内 L3；QGemm 否决（内核 m=8 慢 ~2.6×，N%16 已补零 5008+Slice 绕过，pack cache 验证有效）；abatch 否决（jt1 仅 −3.1% decode、jt4 +22%）；env-pool 否决（track +8%，与自旋开关无关） |
 | 动态布局链 106 条 | ~1~2% | 未做 | 符号形状引擎；成本高 |
 | 模型侧蒸馏 / 更小 encoder | 不确定，可能数倍 | 未做 | 训练管线；换模型必须重跑 L2 |
-| 更大 chunk 重导（T=397） | ~6~8% | 暂缓 | 需外部集 CER；3840 已证 App 净收益仅 4~7% |
+| 更大 chunk 重导（T=397） | ~6~8% | **12-03 复测：track −7% 成立，但现成包标点密度 0.3% 不可用；需用带标点 ckpt 重导** | 见 `docs/NOTE_3840_CHUNK_L0.md` |
 | 停用 QGemm / EwChain | 减二进制与维护面 | **已决：关闭** | 代码保留为实验，不进生产包 |
 | 静态 QDQ / fp16 / XNNPACK | — | **已决：否决** | 不再投入 |
 
@@ -95,6 +97,15 @@
 | 11-23 | `combo_ly` 不强制上线 | 端到端无可测差异 |
 | 11-23 | App 线程 6→4 | 资源竞争下 4T 快 20~33% |
 | 11-23 | 引擎拆分 `xasr-kernels` | 生产可裁剪、依赖方向干净 |
+| 11-24 | 大核亲和判“无收益”，默认关 | 真机 A/B（track，8 对去 top2 取中位）：4T 0.130→0.131、2T 0.169→0.168（Encoder 全钉 A75）；B≈C 验证钉核生效；此前"taskset 3f 慢 44%"钉的是 A55 |
+| 11-24 | joiner 多线程只进 CLI 选项（`--join-threads`），App 维持 jt1 | track（App 路径）jt4 +10%（两池交替争核）、jt2 中性（5/7 对略优）；decode（离线整批）jt4 −44% 且全部逐位一致（72+ 轮 token md5 同） |
+| 11-24 | QGemm joiner 否决，手术脚本与 _qg 包保留作实验 | QGemm sdot 内核在 m=8 逐行处理比 MLAS 慢 ~2.6×（jt1 decode 2356 vs 779ms）；N%16 限制用权重/bias 补零到 5008 + Slice 绕过；pack cache 验证有效（每进程仅 1 次 miss） |
+| 11-24 | 自适应批（`--abatch`）与 env-pool（`--env-pool`）否决，保留开关 | abatch：jt1 仅 −3.1% decode（噪声内），jt4 +22%（更多调用×串行 pack）；env-pool：track +8%（自旋开/关同） |
+| 11-25 | in_proj 融合（QGemm 预打包）否决，不再投入 | qg_bench 真机：in_proj 级形状（96,768,2560 等 5 组）QGemm 内核 0.33~0.82× 全败；另发现 QGemm 非普遍 ulp0（这些形状 0.003~0.005% ULP 差异，"12/12 ulp0" 是形状限定的） |
+| 11-25 | 本会话全部改动（亲和/joiner/abatch/env-pool/开关）默认参数回归通过：改动前后 fbank、encoder、tokens、字幕 JSON 四层 16 轮 md5 逐位一致，速度差 <5% 噪声内（track 降温补测 5 对成对持平） | 新开关全部默认关；实验不改变生产行为 |
+| 11-26 | RenderGuard 两档停渲染落地 GIme（debug 真机 M600 Pro）：机制全验证（熄屏/后台/伪熄屏 web+timers pause/resume、触摸即退无白屏、任务完成自动撤页）；静止页三态 rtf 0.150~0.161 无差，滑动渲染态 0.190→伪熄屏 0.152。另发现既有 bug：SubsJobService EOS 哨兵 `new Object[]{EOS}` 长度 1 与消费端 `item.length==0` 判断错位，短尾段时哨兵入队触发 ClassCastException（P77 failed，断点保留）；P78~P82 测试中跑完为 ready | 停渲染收益只在 actively 渲染场景成立；EOS bug 待修（一行：哨兵判 `item[0]==EOS`） |
+| 11-26 | EOS 哨兵 bug 已修（消费端加 `item[0]==EOS` 判断）并真机回归：修复版构建下 P87（1811s、尾段 0.6s，原必崩短尾路径）完整跑完 ready，全程零 ClassCastException；P77 重试后 ready、断点消费。队列已恢复暂停原状 | 修复进 debug 包；release 未动 |
+| 12-03 | L0（3840 chunk）接入测试机复测：**track −7% 属实**（App 4T：8.38/8.43s → 7.66/7.79s，rtf 0.140→0.129）；原包 encoder 未跑 onnxsim（12,099 节点、加载 8.1s），简化后 6,259 节点、加载 3.3s，App 总耗时 11.9→11.0s（−7%）。**但现成 3840 包标点密度 0.3%（1920 为 6.3%），字幕 8 秒一句，不可上线** | 结论：chunk 方向成立，卡在模型侧；用 `fintuned_with_punctuation.pt` 按 T=397/384 重导 + onnxsim 后重跑 L2。数据见 `docs/NOTE_3840_CHUNK_L0.md` |
 
 ---
 

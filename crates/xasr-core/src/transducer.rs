@@ -142,6 +142,10 @@ pub struct Transducer {
     dec_cache: HashMap<Vec<i64>, Vec<f32>>,
     /// joiner 批处理时 decoder 状态要复制 n 份；复用同一块缓冲，避免每次分配。
     dec_scratch: Vec<f32>,
+    /// 自适应 joiner 批（--abatch）：发射后下一批 n = clamp(2*有效行, 1, cap)，
+    /// 全 blank 批则翻倍到 cap。DQL per-tensor scale 随批内容微变（tanh 饱和，实际
+    /// ≤1 ULP），非严格逐位，采纳前过 L1 token 比对。
+    abatch: bool,
 }
 
 impl Transducer {
@@ -191,7 +195,13 @@ impl Transducer {
             ban,
             dec_cache: HashMap::new(),
             dec_scratch: Vec::new(),
+            abatch: false,
         })
+    }
+
+    /// 开关自适应 joiner 批（见字段注释）。
+    pub fn set_adaptive_batch(&mut self, on: bool) {
+        self.abatch = on;
     }
 
     pub fn vocab(&self) -> usize {
@@ -295,7 +305,11 @@ impl Transducer {
         // 批量推进：先按当前 decoder 状态一次算 BATCH 帧的 logits，
         // 遇到第一次非 blank 发射就作废剩余结果、更新状态后重算。
         // 连续 blank 帧（语音间停、长尾）能省掉大部分 ORT 调用。
+        // 自适应批（abatch）：下一批行数 = 2×上一批有效行（发射在行 j → 有效行 j+1），
+        // 全 blank 批则翻倍，上限 cap。发射越密批越小，减少作废行的计算。
         const BATCH: usize = 8;
+        let cap = BATCH;
+        let mut next_n = BATCH;
         let mut t = 0usize;
         let mut batch: Vec<f32> = Vec::new();
         let mut batch_start = 0usize;
@@ -304,8 +318,16 @@ impl Transducer {
 
         while t < frames {
             if batch_pos >= batch_n {
+                // 上一批全部为 blank 且未作废（batch_n>0）→ 翻倍；发射作废时已设好 next_n
+                if self.abatch && batch_n > 0 {
+                    next_n = (batch_n * 2).clamp(1, cap);
+                }
                 batch_start = t;
-                batch_n = BATCH.min(frames - t);
+                batch_n = if self.abatch {
+                    next_n.min(frames - t)
+                } else {
+                    BATCH.min(frames - t)
+                };
                 batch = self.joiner_logits_batch(
                     &enc[t * enc_dim..(t + batch_n) * enc_dim],
                     batch_n,
@@ -400,6 +422,9 @@ impl Transducer {
                 // decoder 状态变了，剩余批次全部作废
                 batch_n = 0;
                 batch_pos = 0;
+                if self.abatch {
+                    next_n = ((frame_idx - batch_start + 1) * 2).clamp(1, cap);
+                }
             }
         }
         Ok(out)
@@ -435,6 +460,8 @@ pub struct GreedyState {
     pub blank_run: usize,
     /// joiner 一次算多少帧；高端机可放大，低端机缩小
     batch: usize,
+    /// 自适应批的下一批行数（Transducer.abatch 时生效）
+    next_n: usize,
 }
 
 impl GreedyState {
@@ -447,11 +474,13 @@ impl GreedyState {
             tokens: Vec::new(),
             blank_run: 0,
             batch: 8,
+            next_n: 8,
         })
     }
 
     pub fn set_joiner_batch(&mut self, n: usize) {
         self.batch = n.clamp(1, 32);
+        self.next_n = self.batch;
     }
 
     pub fn reset(&mut self, tr: &mut Transducer) -> Result<()> {
@@ -460,6 +489,7 @@ impl GreedyState {
         self.dec = tr.decoder_out(&self.hyp)?;
         self.tokens.clear();
         self.blank_run = 0;
+        self.next_n = self.batch;
         Ok(())
     }
 
@@ -477,11 +507,17 @@ impl GreedyState {
     ) -> Result<()> {
         // joiner 小批量：连续 blank 帧一次算完；一旦发射 token，
         // decoder 状态变了，剩余批次作废并用新状态重算。
+        // 自适应批（tr.abatch）：下一批 = 2×本批有效行（发射在行 j → 有效行 j+1；
+        // 全 blank 则本批全有效），上限 batch。发射越密批越小，减少作废行的计算。
         let batch_size = self.batch;
         let vocab = tr.vocab();
         let mut t = from;
         while t < to {
-            let n = batch_size.min(to - t);
+            let n = if tr.abatch {
+                self.next_n.min(batch_size).min(to - t)
+            } else {
+                batch_size.min(to - t)
+            };
             let batch = &enc[t * enc_dim..(t + n) * enc_dim];
             let logits = tr.joiner_logits_batch(batch, n, &self.dec)?;
             let mut consumed = n;
@@ -513,6 +549,9 @@ impl GreedyState {
                     consumed = j + 1;
                     break;
                 }
+            }
+            if tr.abatch {
+                self.next_n = (consumed * 2).clamp(1, batch_size);
             }
             t += consumed;
         }

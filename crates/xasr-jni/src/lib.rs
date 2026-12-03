@@ -13,13 +13,17 @@
 //! - handle 是 `Box::into_raw` 的裸指针，Java 侧必须配对调用 destroy
 //! - feed 返回 String，避免每次回调整句拼接
 //! - ORT 用 load-dynamic，路径由 Java 传（GIme 的 applicationInfo.nativeLibraryDir）
+//! - 大核亲和（见 xasr_core::device 模块注释）：真机实测无收益，默认关，
+//!   Java 可调 `setPinAffinity(true)` 开启（用于其它机型验证）。
 
 use jni::objects::JFloatArray;
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Once;
 
+use xasr_core::device::{self, PinPlan};
 use xasr_core::encoder::{open_session_tuned, EpKind, StreamingEncoder};
 use xasr_core::stream::StreamSession;
 use xasr_core::transducer::{model_file, Transducer};
@@ -27,6 +31,24 @@ use xasr_core::transducer::{model_file, Transducer};
 static ORT_INIT: Once = Once::new();
 static ORT_ENV: once_cell::sync::OnceCell<ort::environment::Environment> =
     once_cell::sync::OnceCell::new();
+
+/// 大核亲和总开关（默认关）。2026-11-24 真机 A/B（M600 Pro，4T/2T 各 8 对，见 ROADMAP）：
+/// Self/Encoder 两档收益均在 -0.3%~-0.9%（噪声内），按「无收益不进生产」默认关闭；
+/// 其他机型（如 4×A78 大核的 8 核机）可由 Java 调 setPinAffinity(true) 开启验证。
+/// 只影响之后创建的会话；对已创建的会话，识别期间的调用线程钉核也按创建时算好的计划执行。
+static PIN_ENABLED: AtomicBool = AtomicBool::new(false);
+/// create 时算好的识别期调用线程钉核目标；None = 不钉。
+static SELF_PIN: once_cell::sync::OnceCell<Option<Vec<usize>>> = once_cell::sync::OnceCell::new();
+
+/// 识别期间把调用线程钉到大核（fbank / decoder / joiner 都跑在调用线程上）。
+/// 未启用、无可钉对象或系统不支持时返回 None（不报错，识别照常进行）。
+fn self_pin_guard() -> Option<device::AffinityGuard> {
+    if !PIN_ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let cpus = SELF_PIN.get()?.as_ref()?;
+    device::pin_current_to(cpus).ok()
+}
 
 struct Session {
     sess: StreamSession,
@@ -113,6 +135,30 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_create(
     };
     let join_batch = batch.clamp(1, 32) as usize;
     let spin_on = spin != 0;
+
+    // 大核亲和：Encoder 档在建 encoder 会话前钉住调用线程，ORT 工作线程继承亲和。
+    // App 的 cpuset 通常只有 cpu0-7（M600 Pro 上大核只剩 6、7），此时落 Self 档。
+    let pin_plan = if PIN_ENABLED.load(Ordering::Relaxed) {
+        let topo = device::topology();
+        let plan = device::pin_plan(&device::PinSpec::Auto, n, &topo);
+        log_info(&format!(
+            "cpu {topo} threads={n} pin={plan:?} cpuset_ok={}",
+            device::current_affinity().is_ok()
+        ));
+        plan
+    } else {
+        PinPlan::None
+    };
+    let _enc_pin = match &pin_plan {
+        PinPlan::Encoder(cpus) => match device::pin_current_to(cpus) {
+            Ok(g) => Some(g),
+            Err(e) => {
+                log_err(&format!("pin encoder threads to {cpus:?} failed: {e}"));
+                None
+            }
+        },
+        _ => None,
+    };
     let result = (|| -> anyhow::Result<Session> {
         let enc = model_file(dir_path, "encoder", &["int8"])?;
         let dec = model_file(dir_path, "decoder", &[])?;
@@ -120,6 +166,9 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_create(
         let tokens = dir_path.join("tokens.txt");
         let enc_s = open_session_tuned(env_ref, enc.to_str().unwrap(), n, EpKind::Cpu, spin_on)?;
         let dec_s = open_session_tuned(env_ref, dec.to_str().unwrap(), 1, EpKind::Cpu, spin_on)?;
+        // joiner 会话线程：保持 1。真机实测（M600 Pro，2026-11-24，见 ROADMAP 决策记录）：
+        // joiner 多线程只在离线 decode 口径（先编后解）有益（jt4 −44%），而 App 走 track
+        // 交错管线，jt4 整体 +10%（两池交替争核）、jt2 中性。待 App 内 L3 验证后再考虑 jt2。
         let join_s = open_session_tuned(env_ref, join.to_str().unwrap(), 1, EpKind::Cpu, spin_on)?;
         let encoder = StreamingEncoder::new(enc_s)?;
         let transducer = Transducer::new(dec_s, join_s, tokens.to_str().unwrap())?;
@@ -127,6 +176,9 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_create(
         stream.set_joiner_batch(join_batch);
         Ok(Session { sess: stream })
     })();
+    // encoder 会话已建好，工作线程亲和已继承；恢复调用线程原亲和。
+    drop(_enc_pin);
+    let _ = SELF_PIN.set(pin_plan.cpus().map(|c| c.to_vec()));
 
     match result {
         Ok(s) => Box::into_raw(Box::new(s)) as jlong,
@@ -158,6 +210,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_feed(
         return jstr(&mut env, String::new());
     }
 
+    let _pin = self_pin_guard();
     match session.sess.feed(&buf) {
         Ok(text) => jstr(&mut env, text),
         Err(e) => {
@@ -165,6 +218,16 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_feed(
             jstr(&mut env, String::new())
         }
     }
+}
+
+/// 开关大核亲和（默认开）。须在 create 之前调用；返回之前的值。
+#[no_mangle]
+pub extern "system" fn Java_com_fan_shuatiku_XasrNative_setPinAffinity(
+    _env: JNIEnv,
+    _class: JClass,
+    on: jboolean,
+) -> jboolean {
+    PIN_ENABLED.swap(on != 0, Ordering::Relaxed) as jboolean
 }
 
 #[no_mangle]
@@ -177,6 +240,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_finish(
         return jstr(&mut env, String::new());
     }
     let session = unsafe { &mut *(handle as *mut Session) };
+    let _pin = self_pin_guard();
     match session.sess.finish() {
         Ok(text) => jstr(&mut env, text),
         Err(e) => {
@@ -214,6 +278,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_buildTrackCb(
     } else {
         max_chars as usize
     };
+    let _pin = self_pin_guard();
     let cb_ref = env.new_global_ref(&cb).ok();
     let res = session.sess.build_track_cb(&buf, n, |done, total| {
         if let Some(g) = &cb_ref {
@@ -292,6 +357,7 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_buildTrack(
     } else {
         max_chars as usize
     };
+    let _pin = self_pin_guard();
     match session.sess.build_track(&buf, n) {
         Ok(segs) => {
             let mut out = String::from("[");
@@ -374,7 +440,15 @@ pub extern "system" fn Java_com_fan_shuatiku_XasrNative_destroy(
 }
 
 fn log_err(msg: &str) {
-    let _ = msg;
+    log_write(6, msg);
+}
+
+fn log_info(msg: &str) {
+    log_write(4, msg);
+}
+
+fn log_write(prio: i32, msg: &str) {
+    let _ = (prio, msg);
     #[cfg(target_os = "android")]
     {
         use std::ffi::CString;
@@ -384,7 +458,7 @@ fn log_err(msg: &str) {
             }
             static TAG: &[u8] = b"XASR_JNI\0";
             unsafe {
-                __android_log_write(6, TAG.as_ptr(), c.as_ptr() as *const u8);
+                __android_log_write(prio, TAG.as_ptr(), c.as_ptr().cast());
             }
         }
     }

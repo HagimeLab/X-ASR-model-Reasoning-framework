@@ -82,7 +82,13 @@ def main():
         pass
     expr = sys.argv[1] if len(sys.argv) > 1 else "1"
     targets = json.load(urllib.request.urlopen("http://127.0.0.1:9333/json", timeout=10))
-    page = next(t for t in targets if t.get("type") == "page")
+    pages = [t for t in targets if t.get("type") == "page"]
+    # 页面可能不止一个（抖音/豆包/B站都会开自己的 WebView），优先挑 GIme 自己的 appassets 页
+    page = next((t for t in pages if "appassets" in (t.get("url") or "")),
+                pages[0] if pages else None)
+    if page is None:
+        print("no page target")
+        return
     s = ws_connect(page["webSocketDebuggerUrl"])
     msg = json.dumps({"id": 1, "method": "Runtime.evaluate",
                       "params": {"expression": expr, "returnByValue": True,

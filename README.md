@@ -50,7 +50,7 @@ crates/xasr-jni       Android JNI（create/feed/finish/buildTrackCb/cut/reset/de
   ```
 
 - 融合模型必须在运行时注册 `com.xasr` 域；标准 sherpa AAR 不含该域。
-- 线程策略在 `xasr-core::device`：`在线核/2`，clamp 3..=6；≥38℃→4、≥42℃→3。
+- 线程策略在 `xasr-core::device`：`在线核/2`，clamp 3..=6；≥38℃→4、≥42℃→3。真机实测大核亲和无收益（M600 Pro 可用核仅 0-7、大核 2 个）：CLI `--pin` 保留作诊断，JNI 默认关、`setPinAffinity(true)` 可开；A/B 脚本：`pwsh scripts/pin_ab.ps1 -Bin <android-cli>`。joiner 会话线程 App 内保持 1（track 交错管线多线程反而慢），离线 decode 可 `--join-threads 4`。
 
 ---
 
@@ -99,7 +99,7 @@ cargo build --release --target aarch64-linux-android -p xasr-cli `
 
 ```powershell
 C:/xasr-target/release/xasr-cli.exe decode `
-  --models models_1920_int8_swoosh_combo/sim `
+  --models models/xasr-3840ms-int8 `
   --wav path/to/16k_mono.wav `
   --ort path/to/onnxruntime.dll `
   --threads 6 --tail-pad 2.1 `
@@ -115,6 +115,10 @@ C:/xasr-target/release/xasr-cli.exe decode `
 | `--dump-fbank/--dump-enc/--dump-tokens` | 回归比对用 |
 | `--profile prefix` | 仅 `decode`，输出 chrome-trace（需官方全量 ORT .so） |
 | `--ep cpu/xnnpack/nnapi/nnapi-nocpu` | 执行后端，默认 CPU |
+| `--join-threads N` | joiner 会话线程数，默认 1。离线 decode（先编后解）用 4：decode −44%、e2e −3.9%、逐位一致；**App 的 track 交错路径勿用**（jt4 实测 +10%，jt2 中性） |
+| `--abatch` | joiner 自适应批（实验，默认关；jt1 −3.1% decode、jt4 +22%，否决） |
+| `--env-pool` | 三会话共用环境全局线程池（实验，默认关；track 实测 +8%，否决） |
+| `--pin auto/off/<cpus>` | 大核亲和（Linux/Android）。默认 off；`auto` 把 ORT 工作线程与调用线程钉到大核（见 `xasr_core::device`），打印拓扑与各线程亲和 |
 | `--ctx/--lam/--topk` | 上下文 n-gram 联合解码（外部集无收益，默认关） |
 
 整轨字幕（与 App 同语义，含切句与进度回调）：
@@ -127,12 +131,16 @@ xasr-cli.exe track --models <dir> --wav <wav> --ort <dll> --threads 4 --tail-pad
 
 ## 模型包
 
-| 包 | 用途 | 自定义算子 |
+仓库里只留**当前生产模型**一份，且**权重不进 git**：本地目录 `models/xasr-3840ms-int8/`，
+分发走 GitHub Release 资产（App 的 `MODEL_URL` 就指向那个 zip）。
+
+| 包 | 用途 | 说明 |
 |---|---|---|
-| `models_1920/eval_dir` | fp32 真值基准（593MB） | 无 |
-| `models_1920_int8/sim` | base（混合精度 + onnxsim） | 无 |
-| `models_1920_int8_swoosh_combo/sim` | **生产候选** | Swoosh ×65 |
-| `models_1920_int8_swoosh_combo_ly/sim` | combo + 布局链 | Swoosh ×65 + LayoutChain ×76 |
+| `models/xasr-3840ms-int8` | **生产**：3840ms chunk + 混合精度 + onnxsim | T=397 / decode_chunk_len=384；60s 音频 App 内 track 7.3s、rtf 0.12 |
+
+历史变体（fp32 基准、1920 base、Swoosh combo、布局链、QGemm）已于 2026-12-03
+移出仓库，放在相邻目录 `_xasr_archive_20261203/`；下文实验记录里的 `models_1920*/…`
+路径都是那批归档的旧位置，仅作历史标注。
 
 SHA256、挂载要求、失败排查见 [`docs/MODELS.md`](./docs/MODELS.md)；清单脚本：
 
@@ -167,7 +175,7 @@ crates/xasr-jni/       Android JNI
 tools/                 实验脚本（图手术/量化/评测/画像）
 docs/                  EXPERIMENTS / PERF_BOUNDARY / MODELS / ACCEPTANCE / ROADMAP / RELEASES
 scripts/               setup-env / ci / parity / models_manifest
-models_1920*/          模型包（不进 git）
+models/                当前生产模型（xasr-3840ms-int8，不进 git，Release 分发）
 ```
 
 ---

@@ -167,6 +167,14 @@ impl StreamSession {
             let text = self.feed(&pcm[pos..end])?;
             pos = end;
 
+            // 端点切句发生在 feed/advance 内部：utt_start 前进说明上一句已结束。
+            // 先把 [seg_start_token, utt_start) 落段，否则短句会被静音吞掉，
+            // 且下一段的起始时间戳会串到旧 token 上。
+            if self.utt_start > seg_start_token {
+                self.push_segment(seg_start_token, self.utt_start, &mut out);
+                seg_start_token = self.utt_start;
+            }
+
             let chars = text.chars().filter(|c| !c.is_whitespace()).count();
             let at_end = pos >= pcm.len();
             if !text.is_empty() && (chars >= max_chars || at_end) {
@@ -190,6 +198,23 @@ impl StreamSession {
             return Err(anyhow::Error::new(TrackCanceled));
         }
         Ok(out)
+    }
+
+    /// 把 tokens[from..to) 落成一条字幕。文本与时间戳取自同一 token 区间，
+    /// 避免「文本是当前句、时间戳是旧句」的错位。
+    fn push_segment(&self, from: usize, to: usize, out: &mut Vec<(f32, f32, String)>) {
+        let toks = &self.state.tokens[from..to];
+        let (Some(first), Some(last)) = (toks.first(), toks.last()) else {
+            return;
+        };
+        let ids: Vec<i32> = toks.iter().map(|t| t.id).collect();
+        let text = self.transducer.tokens_ref().ids_to_text(&ids);
+        if text.is_empty() {
+            return;
+        }
+        let t0 = first.frame as f32 * 0.04;
+        let t1 = (last.frame as f32 + 1.0) * 0.04;
+        out.push((t0, t1.max(t0 + 0.2), text));
     }
 
     pub fn current_text(&self) -> String {

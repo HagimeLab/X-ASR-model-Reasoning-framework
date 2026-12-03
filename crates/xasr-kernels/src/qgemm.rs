@@ -1,7 +1,9 @@
 //! QGemm：替换 ORT 已融合的 DynamicQuantizeMatMul（DQL+MatMulInteger+Cast+Mul+Add）。
 //! 输入 [A_f32(...,M,K), B_i8(K,N), b_scale(f32), b_zp(i8=0), bias(f32,N 可选)] → Y_f32(...,M,N)。
 //!
-//! 逐位契约（qgemm_align 真机 12/12 ulp0 验证）：
+//! 逐位契约（qgemm_align 真机 12/12 ulp0 验证；⚠ 11-25 qg_bench 补测：该声明是
+//! 形状限定的——in_proj 级形状（如 96,768,2560）对 MLAS 有 0.003~0.005% ULP 差异，
+//! 采用前必须在目标形状+真实数据上重验逐位）：
 //!   量化复刻 ORT DQL：min/max 含 0；scale=(max-min)/255 fp32 除法；
 //!     zp=round_ties_even(-min/scale) clamp；q=clamp(round_ties_even(a/scale)+zp)（用除法）。
 //!   整数累加：sdot 按有符号解释字节 → aqc=aq-128；acc=sdot(aqc,B)+(128-azp)*colsum_B[n]。

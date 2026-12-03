@@ -26,6 +26,15 @@ out/
 *.so
 *.dll
 
+# ---- 双语 ASR 数据（代码/清单保留，音频与下载缓存不入库）----
+datasets/data/
+datasets/.cache/
+datasets/downloads/
+datasets/pilot/
+datasets/pilot_clean/
+datasets/_smoke*/
+datasets/_clean_smoke*/
+
 # ---- python ----
 __pycache__/
 *.pyc
@@ -35,3 +44,9 @@ __pycache__/
 *.log
 *.tmp
 *.bak
+
+
+
+# 生产模型权重不进 git，由 GitHub Release 资产分发（App 的 MODEL_URL 指向它）
+/models/
+

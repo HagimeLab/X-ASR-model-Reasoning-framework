@@ -1,6 +1,9 @@
 //! QGemm 单线程微内核判活：我的 K-major sdot 内核 vs ORT MLAS DynamicQuantizeMatMul。
-//! 隔离内核效率（无 par_for/图调度）。用法：qg_bench <parent_dir> <ort.so> [iters]
-//! parent_dir 下 s00.. 子目录各含 meta.txt/A.bin/B.bin/bias.bin/ref.onnx（qg_bench_gen.py 生成）。
+//! 隔离内核效率（无 par_for/图调度）。用法：qg_bench <parent_dir> <ort.so> [iters] [ref]
+//!   ref=dq  （默认）对手是 DQMatMul（int8 对 int8，看逐位）
+//!   ref=f32          对手是纯 fp32 MatMul（量 "int8 内核 / fp32 内核" 的比值，看 3× 盈亏线）
+//! parent_dir 下 s00.. 子目录各含 meta.txt/A.bin/B.bin/bias.bin/ref.onnx（qg_bench_gen.py 生成，
+//! ref_f32.onnx 需 --fp32）。
 
 use std::borrow::Cow;
 use std::fs;
@@ -27,6 +30,9 @@ fn main() {
     let parent = a.next().unwrap();
     let so = a.next().unwrap();
     let iters: usize = a.next().and_then(|s| s.parse().ok()).unwrap_or(40);
+    let ref_mode = a.next().unwrap_or_else(|| "dq".to_string());
+    let is_f32 = ref_mode == "f32";
+    let ref_file = if is_f32 { "ref_f32.onnx" } else { "ref.onnx" };
     let env = ort::init_from(&so).unwrap().build().unwrap();
     let mut dirs: Vec<_> = fs::read_dir(&parent)
         .unwrap()
@@ -35,10 +41,17 @@ fn main() {
         .filter(|p| p.is_dir())
         .collect();
     dirs.sort();
-    println!("iters={iters}  (单线程, K-major sdot vs ORT MLAS DQMatMul)");
     println!(
-        "{:>16} {:>10} {:>10} {:>8} {:>12}",
-        "shape(M,K,N)", "ort_us", "my_us", "speedup", "bit_exact"
+        "iters={iters} ref={ref_mode}  (单线程, K-major sdot vs {})",
+        if is_f32 { "ORT MLAS fp32 MatMul" } else { "ORT MLAS DQMatMul" }
+    );
+    println!(
+        "{:>16} {:>10} {:>10} {:>8} {:>14}",
+        "shape(M,K,N)",
+        if is_f32 { "f32_us" } else { "ort_us" },
+        "my_us",
+        "ratio",
+        if is_f32 { "relerr" } else { "bit_exact" }
     );
     let mut tot_ort = 0f64;
     let mut tot_my = 0f64;
@@ -61,7 +74,7 @@ fn main() {
             .unwrap()
             .with_intra_threads(1)
             .unwrap()
-            .commit_from_file(d.join("ref.onnx").to_str().unwrap())
+            .commit_from_file(d.join(ref_file).to_str().unwrap())
             .unwrap();
         // av 泄漏为静态切片，覆盖 sess.run 借用
         let av_static: &'static [f32] = Box::leak(av.clone().into_boxed_slice());
@@ -98,29 +111,59 @@ fn main() {
             std::hint::black_box(&y);
         }
         let my_us = t.elapsed().as_secs_f64() * 1e6 / iters as f64;
-        let exact = y
-            .iter()
-            .zip(&ort_out)
-            .filter(|(a, b)| bits(**a) == bits(**b))
-            .count();
         let sp = ort_us / my_us;
         tot_ort += ort_us;
         tot_my += my_us;
-        println!(
-            "{:>16} {:>10.1} {:>10.1} {:>7.2}x {:>7}/{}",
-            format!("{m},{k},{n}"),
-            ort_us,
-            my_us,
-            sp,
-            exact,
-            m * n
-        );
+        if is_f32 {
+            // 相对误差（对 fp32 参照），用输出绝对值最大值归一
+            let mut num = 0f32;
+            let mut den = 0f32;
+            for (a, b) in y.iter().zip(&ort_out) {
+                num = num.max((a - b).abs());
+                den = den.max(b.abs());
+            }
+            let rel = if den > 0.0 { num / den } else { 0.0 };
+            println!(
+                "{:>16} {:>10.1} {:>10.1} {:>7.2}x {:>14.3e} {}",
+                format!("{m},{k},{n}"),
+                ort_us,
+                my_us,
+                sp,
+                rel,
+                if sp >= 3.0 { "PASS(>=3x)" } else { "" }
+            );
+        } else {
+            let exact = y
+                .iter()
+                .zip(&ort_out)
+                .filter(|(a, b)| bits(**a) == bits(**b))
+                .count();
+            println!(
+                "{:>16} {:>10.1} {:>10.1} {:>7.2}x {:>7}/{}",
+                format!("{m},{k},{n}"),
+                ort_us,
+                my_us,
+                sp,
+                exact,
+                m * n
+            );
+        }
     }
+    let tot_sp = tot_ort / tot_my;
     println!(
-        "{:>16} {:>10.1} {:>10.1} {:>7.2}x",
+        "{:>16} {:>10.1} {:>10.1} {:>7.2}x  {}",
         "TOTAL",
         tot_ort,
         tot_my,
-        tot_ort / tot_my
+        tot_sp,
+        if is_f32 {
+            if tot_sp >= 3.0 {
+                "PASS：整体 >=3x，2-slice(3 GEMM) 的盈亏线成立"
+            } else {
+                "FAIL：整体 <3x，2-slice 必亏，按 kill criteria 判死"
+            }
+        } else {
+            ""
+        }
     );
 }

@@ -32,7 +32,18 @@ pub fn open_session_ep(
     threads: usize,
     ep: EpKind,
 ) -> Result<Session> {
-    open_session_tuned(env, path, threads, ep, true)
+    open_session_tuned_pool(env, path, threads, ep, true, false)
+}
+
+/// 同 [`open_session_ep`]，可选用环境全局线程池。
+pub fn open_session_ep_pool(
+    env: &ort::environment::Environment,
+    path: &str,
+    threads: usize,
+    ep: EpKind,
+    env_pool: bool,
+) -> Result<Session> {
+    open_session_tuned_pool(env, path, threads, ep, true, env_pool)
 }
 
 /// 带逐算子 profiling 的会话（CPU EP）：跑完后调 StreamingEncoder::end_profiling
@@ -63,6 +74,9 @@ pub fn open_session_profiled(
 
 /// 带设备档位的会话：低端机可关掉线程自旋，少抢 CPU；高端机保持自旋降延迟。
 /// `threads == 0` 表示自适应（见 [`crate::device::auto_threads`]）。
+/// `env_pool == true` 时会话用环境全局线程池（`session.use_env_pool`），
+/// 需要环境在 build 时已挂 `with_global_thread_pool`；此时会话自身的
+/// intra 线程数被忽略。多个会话共用一个池，避免多池交替旋转争核。
 pub fn open_session_tuned(
     env: &ort::environment::Environment,
     path: &str,
@@ -70,13 +84,30 @@ pub fn open_session_tuned(
     ep: EpKind,
     spin: bool,
 ) -> Result<Session> {
+    open_session_tuned_pool(env, path, threads, ep, spin, false)
+}
+
+/// 同 [`open_session_tuned`]，可选用环境全局线程池。
+pub fn open_session_tuned_pool(
+    env: &ort::environment::Environment,
+    path: &str,
+    threads: usize,
+    ep: EpKind,
+    spin: bool,
+    env_pool: bool,
+) -> Result<Session> {
     let threads = if threads == 0 {
         crate::device::auto_threads()
     } else {
         threads
     };
-    let mut builder = Session::builder(env)
-        .map_err(oe)?
+    let mut builder = Session::builder(env).map_err(oe)?;
+    if env_pool {
+        builder = builder
+            .with_config_entry("session.use_env_pool", "1")
+            .map_err(oe)?;
+    }
+    builder = builder
         .with_intra_threads(threads)
         .map_err(oe)?
         .with_inter_threads(1)

@@ -31,13 +31,24 @@ struct Args {
     chunk_ms: u32,
     quiet: bool,
     profile: Option<String>,
+    /// None = 未传（等同 off，且不打印拓扑）；Some("auto"|"off"|"6-11")
+    pin: Option<xasr_core::device::PinSpec>,
+    /// joiner 会话线程数（默认 1；MLAS 的 B 打包串行、只有计算并行，收益需实测）
+    join_threads: usize,
+    /// 自适应 joiner 批：发射后下一批 n = clamp(2*(j+1), 1, cap)，全 blank 则翻倍到 cap。
+    /// DQL per-tensor scale 会随批内容微变，非严格逐位，采纳前过 L1。
+    abatch: bool,
+    /// encoder/joiner/decoder 共用环境全局线程池（池大小 = 线程数）。
+    /// 避免 track 交错管线里多池交替旋转争核（joiner jt4 在 track 上反而慢的根因假设）。
+    env_pool: bool,
 }
 
 fn usage() -> ! {
     eprintln!(
         "usage: xasr-cli decode --models <dir> --wav <16k mono wav> --ort <onnxruntime.dll> \
 [--threads 4] [--txt out.txt] [--srt out.srt] [--dump-fbank f.bin] [--dump-enc f.bin] \
-[--dump-tokens f.json] [--limit-seconds 60] [--tail-pad 2.1] [--ep cpu|xnnpack|nnapi|nnapi-nocpu] [--ctx ctx.xng] [--lam 0.05] [--topk 3] [--blank-bonus 0] [--chunk-ms 130] [--quiet]"
+[--dump-tokens f.json] [--limit-seconds 60] [--tail-pad 2.1] [--ep cpu|xnnpack|nnapi|nnapi-nocpu] [--ctx ctx.xng] [--lam 0.05] [--topk 3] [--blank-bonus 0] [--chunk-ms 130] [--quiet] \
+[--pin auto|off|<cpus>] [--join-threads 4] [--abatch] [--env-pool]"
     );
     std::process::exit(2)
 }
@@ -67,6 +78,10 @@ fn parse_args() -> Args {
     let mut chunk_ms = 130u32;
     let mut quiet = false;
     let mut profile = None;
+    let mut pin = None;
+    let mut join_threads = 1usize;
+    let mut abatch = false;
+    let mut env_pool = false;
     while let Some(a) = it.next() {
         let val = |it: &mut std::iter::Skip<std::env::Args>| it.next().unwrap_or_else(|| usage());
         match a.as_str() {
@@ -96,6 +111,19 @@ fn parse_args() -> Args {
             "--chunk-ms" => chunk_ms = val(&mut it).parse().unwrap_or(130),
             "--quiet" => quiet = true,
             "--profile" => profile = Some(val(&mut it)),
+            "--pin" => {
+                let s = val(&mut it);
+                match xasr_core::device::PinSpec::parse(&s) {
+                    Ok(p) => pin = Some(p),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        usage();
+                    }
+                }
+            }
+            "--join-threads" => join_threads = val(&mut it).parse().unwrap_or(1).max(1),
+            "--abatch" => abatch = true,
+            "--env-pool" => env_pool = true,
             other => {
                 eprintln!("未知参数: {other}");
                 usage()
@@ -123,6 +151,10 @@ fn parse_args() -> Args {
         chunk_ms,
         quiet,
         profile,
+        pin,
+        join_threads,
+        abatch,
+        env_pool,
     }
 }
 
@@ -162,10 +194,27 @@ fn main() -> Result<()> {
     }
     let t0 = Instant::now();
 
-    let env = ort::init_from(&args.ort)
-        .map_err(|e| anyhow::anyhow!("加载 ORT 失败 {}: {e}", args.ort))?
-        .build()
-        .map_err(|e| anyhow::anyhow!("ORT 初始化失败: {e}"))?;
+    let env = {
+        let eb = ort::init_from(&args.ort)
+            .map_err(|e| anyhow::anyhow!("加载 ORT 失败 {}: {e}", args.ort))?;
+        let eb = if args.env_pool {
+            let threads_eff = if args.threads == 0 {
+                xasr_core::device::auto_threads()
+            } else {
+                args.threads
+            };
+            let gtp = ort::environment::GlobalThreadPoolOptions::default()
+                .with_intra_threads(threads_eff)
+                .map_err(|e| anyhow::anyhow!("全局线程池配置失败: {e}"))?;
+            // 自旋保持 ORT 默认（开）：共享池内 encoder/joiner 相位交替，
+            // 热线程直接复用，无双池争核；关自旋会拖慢 encoder 的细粒度并行段（实测 +8%）。
+            eb.with_global_thread_pool(gtp)
+        } else {
+            eb
+        };
+        eb.build()
+            .map_err(|e| anyhow::anyhow!("ORT 初始化失败: {e}"))?
+    };
 
     let enc_path = model_file(&args.models, "encoder", &["int8"])?;
     let dec_path = model_file(&args.models, "decoder", &[])?;
@@ -174,6 +223,32 @@ fn main() -> Result<()> {
     if !tokens_path.exists() {
         bail!("缺 tokens.txt: {}", tokens_path.display());
     }
+
+    // 大核亲和：Encoder 档要在建 encoder 会话之前钉住调用线程（ORT 工作线程继承亲和），
+    // 建完即恢复；Self 档/Encoder 档之后再钉一次调用线程，让 fbank/decoder/joiner
+    // （都跑在调用线程上）落在大核。详见 device.rs 模块注释。
+    let threads_eff = if args.threads == 0 {
+        xasr_core::device::auto_threads()
+    } else {
+        args.threads
+    };
+    let pin_plan = match &args.pin {
+        None => xasr_core::device::PinPlan::None,
+        Some(spec) => {
+            let topo = xasr_core::device::topology();
+            let plan = xasr_core::device::pin_plan(spec, threads_eff, &topo);
+            eprintln!("cpu         {topo}");
+            eprintln!("pin         {plan:?}");
+            plan
+        }
+    };
+    let _enc_pin_guard = match &pin_plan {
+        xasr_core::device::PinPlan::Encoder(cpus) => Some(
+            xasr_core::device::pin_current_to(cpus)
+                .with_context(|| format!("钉线程到 {cpus:?} 失败"))?,
+        ),
+        _ => None,
+    };
 
     let ep_kind = match args.ep.as_str() {
         "cpu" => xasr_core::encoder::EpKind::Cpu,
@@ -190,19 +265,73 @@ fn main() -> Result<()> {
             p,
         )?,
         (Some(_), _) => bail!("--profile 只支持 decode 子命令"),
-        _ => xasr_core::encoder::open_session_ep(
-            &env,
-            enc_path.to_str().unwrap(),
-            args.threads,
-            ep_kind,
-        )?,
+        _ => {
+            if args.env_pool {
+                xasr_core::encoder::open_session_ep_pool(
+                    &env,
+                    enc_path.to_str().unwrap(),
+                    args.threads,
+                    ep_kind,
+                    true,
+                )?
+            } else {
+                xasr_core::encoder::open_session_ep(
+                    &env,
+                    enc_path.to_str().unwrap(),
+                    args.threads,
+                    ep_kind,
+                )?
+            }
+        }
     };
-    let dec_session =
-        xasr_core::encoder::open_session_ep(&env, dec_path.to_str().unwrap(), 1, ep_kind)?;
-    let join_session =
-        xasr_core::encoder::open_session_ep(&env, join_path.to_str().unwrap(), 1, ep_kind)?;
+    let dec_session = if args.env_pool {
+        xasr_core::encoder::open_session_ep_pool(
+            &env,
+            dec_path.to_str().unwrap(),
+            1,
+            ep_kind,
+            true,
+        )?
+    } else {
+        xasr_core::encoder::open_session_ep(&env, dec_path.to_str().unwrap(), 1, ep_kind)?
+    };
+    let join_session = if args.env_pool {
+        xasr_core::encoder::open_session_ep_pool(
+            &env,
+            join_path.to_str().unwrap(),
+            args.join_threads,
+            ep_kind,
+            true,
+        )?
+    } else {
+        xasr_core::encoder::open_session_ep(
+            &env,
+            join_path.to_str().unwrap(),
+            args.join_threads,
+            ep_kind,
+        )?
+    };
+    // encoder 会话已建好，ORT 工作线程亲和已继承，恢复调用线程原亲和。
+    drop(_enc_pin_guard);
+    let _self_pin_guard = match pin_plan.cpus() {
+        Some(cpus) => Some(
+            xasr_core::device::pin_current_to(cpus)
+                .with_context(|| format!("钉调用线程到 {cpus:?} 失败"))?,
+        ),
+        None => None,
+    };
+    if args.pin.is_some() {
+        let mut threads = xasr_core::device::thread_affinity_summary();
+        threads.sort();
+        for (name, cpus) in threads {
+            eprintln!("thread      {name:<24} cpus={cpus:?}");
+        }
+    }
     let mut encoder = StreamingEncoder::new(enc_session)?;
     let mut transducer = Transducer::new(dec_session, join_session, tokens_path.to_str().unwrap())?;
+    if args.abatch {
+        transducer.set_adaptive_batch(true);
+    }
     let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     if args.cmd == "stream" {
