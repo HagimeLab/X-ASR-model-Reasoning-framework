@@ -164,6 +164,12 @@ pub struct StreamingEncoder {
 }
 
 impl StreamingEncoder {
+    /// 每步推进的 encoder 帧数（= 模型 metadata 的 `decode_chunk_len`，1 帧 40ms）。
+    /// 整段识别时，尾巴不足一个 chunk 会被 encoder 直接吞掉，调用方要据此补静音。
+    pub fn chunk_frames(&self) -> usize {
+        self.shift
+    }
+
     pub fn new(session: Session) -> Result<Self> {
         let (window, shift) = {
             let md = session.metadata().map_err(oe).context("encoder metadata")?;

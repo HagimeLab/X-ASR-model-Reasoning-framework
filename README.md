@@ -127,6 +127,33 @@ C:/xasr-target/release/xasr-cli.exe decode `
 xasr-cli.exe track --models <dir> --wav <wav> --ort <dll> --threads 4 --tail-pad 2.1 --txt out.json
 ```
 
+> **尾块自动补静音（2026-12-03）**：`build_track_cb` 现在按模型 metadata 的
+> `decode_chunk_len` 把尾部补到 chunk 边界，`--tail-pad` 只用来额外加余量。
+> 修复前的坑：3840ms chunk 的模型不补尾会**静默吞掉最后 2.47 s 语音**（实测最后一句止于 57.48 s，
+> 而不是 60.48 s），CLI 默认 `--tail-pad 0` 会踩到。
+
+### 手机端复现（与 App 同款口径）
+
+框架就是为端侧设计的，跑出 App 那份收益只需要三件事：同一份模型、`--threads auto`、
+`--pin auto`（App 的 JNI 默认就是自适应线程 + 大核亲和）。
+
+```bash
+# 设备端（aarch64 + ORT 1.27 .so）
+./xasr-cli track --models models/xasr-3840ms-int8 --wav 60s.wav \
+  --ort ./libonnxruntime.so --threads auto --pin auto --txt out.json
+```
+
+M600 Pro（12 核，A55×6 + A75×6）上的参考值，60 s 中文口播：
+
+| 配置 | load | track | rtf |
+|---|---:|---:|---:|
+| 3840ms + int8（当前生产） | 3.2 s | **7.2~7.4 s** | **0.12** |
+| 1920ms + int8（上一版） | 3.2 s | 8.3 s | 0.14 |
+
+差距全部来自 encoder（decode 两版都是 0.75~0.8 s）。若跑出 8 s 以上，先确认三件事：
+模型是不是 3840 那份、线程有没有落成 `auto`、设备有没有被别的东西占着（`--threads 4` 在
+12 核机上会少用两个大核）。
+
 ---
 
 ## 模型包
