@@ -6,7 +6,7 @@
 //!
 //! - aarch64：`no_std` 静态可执行，SDOT 用 inline asm（`vdotq_s32` 在 stable 上仍是
 //!   unstable feature），不依赖 NDK / 不依赖 libc，adb push 即可跑。
-//!   产物 27 KB 左右，全部权重/缓冲都在 BSS，无任何动态依赖。
+//!   产物不到 30 KB，全部权重/缓冲都在 BSS，无任何动态依赖。
 //! - 其它平台：跑标量参考实现，仅用于校验打包/索引逻辑。
 //!
 //! 构建（Windows，无 NDK，直接用 rustup 自带的 rust-lld）：
@@ -606,3 +606,4 @@ pub extern "C" fn _start() -> ! {
 fn main() {
     unsafe { run_all() };
 }
+
