@@ -13,9 +13,9 @@
 | 依赖 | 版本 | 说明 |
 |---|---|---|
 | Rust | 1.80+ | `rustup target add aarch64-linux-android` |
-| NDK | r28c（r26 也可） | 编译 `.so`；仓库 `.cargo/config.toml` 里写死了 `D:/android-ndk-r28c`，换路径见 §1 |
+| NDK | r26+（r28c 实测） | 编译 `.so`；`scripts/build_android.*` 会自动找 `-Ndk` / `ANDROID_NDK_HOME` / Android SDK 里的 `ndk/` |
 | ONNX Runtime | **1.27.x（arm64-v8a）** | 运行时动态加载，框架不静态链接；ort crate 用的是 api-27 |
-| 模型包 | Release 里的 zip | `models/xasr-3840ms-int8`，170 MB，**不要打进 APK** |
+| 模型包 | Release 里的 zip | `models/xasr-3840ms-int8`，170 MB，**不要打进 APK**；`scripts/fetch_model.*` 一键取 |
 
 ---
 
@@ -29,8 +29,10 @@ pwsh scripts/build_android.ps1 -Out app/src/main/jniLibs/arm64-v8a
 NDK=/path/to/android-ndk-r28c ./scripts/build_android.sh -o app/src/main/jniLibs/arm64-v8a
 ```
 
-脚本做的事：设 `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` → `cargo build --release -p xasr-jni --target aarch64-linux-android`
-→ 把 `C:/xasr-target/aarch64-linux-android/release/libxasr_jni.so` 拷到指定目录。
+脚本做的事：找 NDK → 设 `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER`
+（Windows 额外传 `-Clink-arg=--target=aarch64-linux-android30`）→
+`cargo build --release -p xasr-jni --target aarch64-linux-android`
+→ 把 `libxasr_jni.so` 拷到指定目录。target 目录由 cargo 自己解析，仓库里没有写死的路径。
 
 手动等价命令：
 
@@ -40,11 +42,12 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ANDROID_NDK_HOME/toolchains/ll
 cargo build --release -p xasr-jni --target aarch64-linux-android
 ```
 
-产物约 1.6 MB（LTO + strip 后，2026-12-03 实测 1,683,472 B）。**只支持 arm64-v8a**：框架用到 NEON 与 64 位地址，v7a 未验证。
+产物约 1.6 MB（LTO + strip 后）。**只支持 arm64-v8a**：框架用到 NEON 与 64 位地址，v7a 未验证。
 
 > Windows 的 NDK 包里 `aarch64-linux-android30-clang` 是没有扩展名的 sh 脚本，cargo 直接 exec 会报
-> `os error 193`（不是有效的 Win32 应用程序）。所以脚本统一用 `clang.exe`，目标三元组靠仓库
-> `.cargo/config.toml` 里的 `-Clink-arg=--target=aarch64-linux-android30` 传；自己写命令时也照这个来。
+> `os error 193`（不是有效的 Win32 应用程序）。所以脚本统一用 `clang.exe`，目标三元组通过
+> `CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=-Clink-arg=--target=aarch64-linux-android30` 传；
+> 自己写命令时也照这个来。
 
 ---
 
@@ -216,8 +219,9 @@ ABI 没打进去或只打了 v7a。确认 `abiFilters "arm64-v8a"`、`jniLibs/ar
 
 ## 7. 最小可跑清单
 
-1. `pwsh scripts/build_android.ps1 -Out <jniLibs>/arm64-v8a`
-2. 拷 ORT 1.27 `libonnxruntime.so` 同目录
-3. 拷 `android/XasrNative.java`（包名对齐）
-4. 首次启动下载模型 zip → 解压到 `files/asr/xasr/`，校验 sha256
-5. `ensureLoaded` → `create(线程0, 批8, spin=true)` → `buildTrackCb(pcm, 18, cb)`
+1. 取模型：`pwsh scripts/fetch_model.ps1`（或 `./scripts/fetch_model.sh`）
+2. `pwsh scripts/build_android.ps1 -Out <jniLibs>/arm64-v8a`
+3. 拷 ORT 1.27 `libonnxruntime.so` 同目录
+4. 拷 `android/XasrNative.java`（包名对齐）
+5. 把 `models/xasr-3840ms-int8` 四个文件下发到 `files/asr/xasr/`（首次启动下载 zip，校验 sha256）
+6. `ensureLoaded` → `create(线程0, 批8, spin=true)` → `buildTrackCb(pcm, 18, cb)`

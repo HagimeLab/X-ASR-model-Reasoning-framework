@@ -1,18 +1,19 @@
 # L1 数值回归：同模型 / 同二进制 / 同线程，比较 fbank、encoder、tokens
 #
-#   pwsh scripts/parity.ps1 -Wav tests/data/ext_easy_60s.wav -Models models_1920_int8_swoosh_combo/sim -Threads 6 -Update
-#   pwsh scripts/parity.ps1 -Wav tests/data/ext_easy_60s.wav -Models models_1920_int8_swoosh_combo/sim -Threads 6
+#   pwsh scripts/parity.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8 -Threads 6 -Update
+#   pwsh scripts/parity.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8 -Threads 6
 #
 # -Update 写基线；不带 -Update 则与基线比对（任何差异返回非零）。
+# ONNX Runtime 与 xasr-cli 默认自动查找，也可用 -Ort / -Exe 指定。
 # 注意：跨线程数只允许做 B 级等价（见 docs/ACCEPTANCE.md），本脚本默认要求逐位。
 #
 param(
     [Parameter(Mandatory = $true)][string]$Wav,
     [Parameter(Mandatory = $true)][string]$Models,
-    [string]$Ort = "C:\Users\fan\AppData\Local\hermes\hermes-agent\venv\Lib\site-packages\onnxruntime\capi\onnxruntime.dll",
+    [string]$Ort = "",
     [int]$Threads = 4,
     [double]$TailPad = 2.1,
-    [string]$Exe = "C:\xasr-target\release\xasr-cli.exe",
+    [string]$Exe = "",
     [string]$Tag = "",
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [switch]$Update
@@ -31,16 +32,35 @@ function Resolve-PathOrFail([string]$p, [string]$what) {
 
 $wavPath = Resolve-PathOrFail $Wav "wav"
 $modelDir = Resolve-PathOrFail $Models "模型目录"
-$ortPath = Resolve-PathOrFail $Ort "onnxruntime"
 
-if (-not (Test-Path -LiteralPath $Exe)) {
-    $dev = "C:\xasr-target\debug\xasr-cli.exe"
-    if (Test-Path -LiteralPath $dev) { $Exe = $dev }
-    else {
-        Write-Host "[FAIL] 找不到 xasr-cli.exe，先 cargo build --release" -ForegroundColor Red
-        exit 2
+# 可执行文件：-Exe > cargo 解析出的 target/release > PATH
+if (-not $Exe) {
+    $name = if ($IsWindows) { "xasr-cli.exe" } else { "xasr-cli" }
+    $dirs = @((Join-Path $Root "target/release"))
+    try {
+        $meta = (& cargo metadata --no-deps --format-version 1 2>$null) | ConvertFrom-Json
+        if ($meta.target_directory) { $dirs = @(Join-Path $meta.target_directory "release") + $dirs }
+    } catch { }
+    foreach ($d in $dirs) {
+        $cand = Join-Path $d $name
+        if (Test-Path -LiteralPath $cand) { $Exe = $cand; break }
+    }
+    if (-not $Exe) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd) { $Exe = $cmd.Source }
     }
 }
+if (-not $Exe -or -not (Test-Path -LiteralPath $Exe)) {
+    Write-Host "[FAIL] 找不到 xasr-cli，先 cargo build --release，或用 -Exe 指定" -ForegroundColor Red
+    exit 2
+}
+$Exe = (Resolve-Path -LiteralPath $Exe).Path
+
+# ONNX Runtime：-Ort > 环境变量 > 交给 CLI 自动查找
+$ortArgs = @()
+if ($Ort) { $ortArgs = @("--ort", (Resolve-PathOrFail $Ort "onnxruntime")) }
+elseif ($env:ORT_DYLIB_PATH) { $ortArgs = @("--ort", $env:ORT_DYLIB_PATH) }
+
 
 $modelName = (Split-Path -Leaf $modelDir)
 $pkgName = (Split-Path -Leaf (Split-Path -Parent $modelDir))
@@ -58,7 +78,7 @@ $txt = Join-Path $work "out.txt"
 Write-Host "== 运行 ==" -ForegroundColor Cyan
 Write-Host "$Exe decode --models $modelDir --wav $wavPath --threads $Threads --tail-pad $TailPad"
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-& $Exe decode --models $modelDir --wav $wavPath --ort $ortPath --threads $Threads `
+& $Exe decode --models $modelDir --wav $wavPath @ortArgs --threads $Threads `
     --tail-pad $TailPad --dump-fbank $fbank --dump-enc $enc --dump-tokens $tok `
     --txt $txt --quiet
 $code = $LASTEXITCODE

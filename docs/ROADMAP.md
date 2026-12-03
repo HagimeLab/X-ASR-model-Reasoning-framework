@@ -10,7 +10,7 @@
 |---|---|---|
 | 版本控制 | `git init` + 基线提交；模型/构建产物/音频进 `.gitignore` | `git log`、`git status` 干净 |
 | 算子分层 | 新增 `crates/xasr-kernels`，`swoosh/layout/ewchain/qgemm` 迁出；`xasr-core` 透传 feature | `cargo check` 全绿；`--no-default-features` 可裁剪 |
-| 文档 | README 精简；原 135KB 全文归档为 `docs/EXPERIMENTS_FULL.md`；新增实验索引/模型/验收/路线图 | 链接可点、命令可跑 |
+| 文档 | README 精简；原 135KB 全文归档为 `../experiments/docs/EXPERIMENTS_FULL.md`；新增实验索引/模型/验收/路线图 | 链接可点、命令可跑 |
 | 脚本 | `models_manifest` / `ci` / `parity` / `setup-env` | 本机已运行 |
 
 > 拆分后 `xasr_core::swoosh::…` 等旧路径仍可用（re-export），CLI/JNI 无需改 import。
@@ -70,7 +70,7 @@
 | joiner 三件套（QGemm 预打包 / 多线程 / 自适应批）+ env-pool | **11-24 实测**：decode（离线整批）jt1 779ms → jt2 ~540（−31%）→ jt4 435（−44%），e2e −3.9%，全部逐位；track（App 交错管线）jt4 +10%、jt2 中性 | CLI 采纳 `--join-threads`（离线 decode 场景）；App 维持 jt1，jt2 待 App 内 L3；QGemm 否决（内核 m=8 慢 ~2.6×，N%16 已补零 5008+Slice 绕过，pack cache 验证有效）；abatch 否决（jt1 仅 −3.1% decode、jt4 +22%）；env-pool 否决（track +8%，与自旋开关无关） |
 | 动态布局链 106 条 | ~1~2% | 未做 | 符号形状引擎；成本高 |
 | 模型侧蒸馏 / 更小 encoder | 不确定，可能数倍 | 未做 | 训练管线；换模型必须重跑 L2 |
-| 更大 chunk 重导（T=397） | ~6~8% | **12-03 复测：track −7% 成立，但现成包标点密度 0.3% 不可用；需用带标点 ckpt 重导** | 见 `docs/NOTE_3840_CHUNK_L0.md` |
+| 更大 chunk 重导（T=397） | ~6~8% | **12-03 复测：track −7% 成立，但现成包标点密度 0.3% 不可用；需用带标点 ckpt 重导** | 见 `../experiments/docs/NOTE_3840_CHUNK_L0.md` |
 | 停用 QGemm / EwChain | 减二进制与维护面 | **已决：关闭** | 代码保留为实验，不进生产包 |
 | 静态 QDQ / fp16 / XNNPACK | — | **已决：否决** | 不再投入 |
 
@@ -105,7 +105,7 @@
 | 11-25 | 本会话全部改动（亲和/joiner/abatch/env-pool/开关）默认参数回归通过：改动前后 fbank、encoder、tokens、字幕 JSON 四层 16 轮 md5 逐位一致，速度差 <5% 噪声内（track 降温补测 5 对成对持平） | 新开关全部默认关；实验不改变生产行为 |
 | 11-26 | RenderGuard 两档停渲染落地 GIme（debug 真机 M600 Pro）：机制全验证（熄屏/后台/伪熄屏 web+timers pause/resume、触摸即退无白屏、任务完成自动撤页）；静止页三态 rtf 0.150~0.161 无差，滑动渲染态 0.190→伪熄屏 0.152。另发现既有 bug：SubsJobService EOS 哨兵 `new Object[]{EOS}` 长度 1 与消费端 `item.length==0` 判断错位，短尾段时哨兵入队触发 ClassCastException（P77 failed，断点保留）；P78~P82 测试中跑完为 ready | 停渲染收益只在 actively 渲染场景成立；EOS bug 待修（一行：哨兵判 `item[0]==EOS`） |
 | 11-26 | EOS 哨兵 bug 已修（消费端加 `item[0]==EOS` 判断）并真机回归：修复版构建下 P87（1811s、尾段 0.6s，原必崩短尾路径）完整跑完 ready，全程零 ClassCastException；P77 重试后 ready、断点消费。队列已恢复暂停原状 | 修复进 debug 包；release 未动 |
-| 12-03 | L0（3840 chunk）接入测试机复测：**track −7% 属实**（App 4T：8.38/8.43s → 7.66/7.79s，rtf 0.140→0.129）；原包 encoder 未跑 onnxsim（12,099 节点、加载 8.1s），简化后 6,259 节点、加载 3.3s，App 总耗时 11.9→11.0s（−7%）。**但现成 3840 包标点密度 0.3%（1920 为 6.3%），字幕 8 秒一句，不可上线** | 结论：chunk 方向成立，卡在模型侧；用 `fintuned_with_punctuation.pt` 按 T=397/384 重导 + onnxsim 后重跑 L2。数据见 `docs/NOTE_3840_CHUNK_L0.md` |
+| 12-03 | L0（3840 chunk）接入测试机复测：**track −7% 属实**（App 4T：8.38/8.43s → 7.66/7.79s，rtf 0.140→0.129）；原包 encoder 未跑 onnxsim（12,099 节点、加载 8.1s），简化后 6,259 节点、加载 3.3s，App 总耗时 11.9→11.0s（−7%）。**但现成 3840 包标点密度 0.3%（1920 为 6.3%），字幕 8 秒一句，不可上线** | 结论：chunk 方向成立，卡在模型侧；用 `fintuned_with_punctuation.pt` 按 T=397/384 重导 + onnxsim 后重跑 L2。数据见 `../experiments/docs/NOTE_3840_CHUNK_L0.md` |
 
 ---
 

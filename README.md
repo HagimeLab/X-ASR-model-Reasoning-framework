@@ -1,295 +1,328 @@
 # X-ASR 端侧推理框架
 
-X-ASR（Zipformer-Transducer，5000 词表、带标点）的完整离线字幕链路，用 Rust 实现：
+基于 **Rust + ONNX Runtime** 的流式 Zipformer-Transducer 离线语音识别 / 字幕框架。
+输入 16 kHz 单声道 wav，输出文本（5000 词表，含中英文标点 token）与字级时间戳，整条链路本地跑完，不联网：
 
 ```
-音频 → fbank → 流式 encoder（115 状态）→ transducer greedy → 字级时间戳 → SRT
+音频 → kaldi fbank → 流式 encoder（chunk 3840 ms）→ transducer greedy → 字级时间戳 → 文本 / SRT
 ```
 
-两种形态：
+两种交付形态，共用同一份 `xasr-core`：
 
-- **桌面 CLI**：`decode` / `stream` / `track`，用于对齐验证、基准测试、整轨出字幕
-- **Android JNI**：`libxasr_jni.so`，作为 GIme 的第二引擎，失败自动回退 sherpa
-
-当前状态：**桌面与 Android 均已跑通；`enc_combo` 是生产候选，尚未正式发版**。
-历史实验全文（24 轮、135KB）归档在 [`docs/EXPERIMENTS_FULL.md`](./docs/EXPERIMENTS_FULL.md)。
-
----
-
-## 状态摘要
-
-| 指标 | 现役 base | 生产候选 combo |
+| 形态 | 产物 | 用途 |
 |---|---|---|
-| 60s encode（M600 Pro，4T） | 8.2~8.7s | 7.2~7.6s |
-| encode RTF | 0.136~0.145 | 0.120~0.127（6T 下 0.104~0.111） |
-| 10 分钟视频 | ~100s encode + 7s decode | 同量级，−10% 左右 |
-| 精度 | 外部 8 条 CER 21.06% | **完全一致**（encoder 逐位、8 输入 token 全同） |
-| encoder 体积 | 154.6 MB | 154.6 MB |
-| 模型加载 | 3.5s | 3.3s |
+| 桌面 CLI | `xasr-cli`（约 2.3 MB） | 整段识别、整轨字幕、基准测试、对齐验证 |
+| Android JNI | `libxasr_jni.so`（约 1.6 MB）+ `XasrNative.java` | App 内离线字幕引擎，只支持 arm64-v8a |
 
-关键事实：**加速来自模型导出与量化策略，不来自“用 Rust 重写框架”**。
-同模型下 Rust 与 sherpa-onnx 差距 ≤2%；1920ms 大 chunk、MatMul-int8/Conv-fp32、onnxsim 才是 60s encode 口径 9.4× 的来源；整片与端到端口径见 [`docs/PERF_BOUNDARY.md`](./docs/PERF_BOUNDARY.md) 附录。
+当前发布的模型包 `models/xasr-3840ms-int8` 只使用标准 ONNX 算子，**不需要注册任何自定义算子域**，
+拿到 ORT 1.27 就能直接跑。
 
 ---
 
-## 架构
+## 一、环境要求
 
+| 依赖 | 版本 | 说明 |
+|---|---|---|
+| Rust | 1.80+（stable） | `rustup` 安装即可；仓库 `rust-toolchain.toml` 只声明 stable 通道 |
+| ONNX Runtime | **1.27.x** | 运行时动态加载，框架不静态链接；64 位 |
+| 模型包 | `xasr-3840ms-int8` | 约 170 MB，走 GitHub Release，仓库不含权重 |
+| Android NDK | r26+ | 仅编译 `.so` 时需要 |
+| ffmpeg | 任意较新版本 | 仅用于把 mp4/m4a 转成 16 kHz 单声道 wav |
+
+内存：桌面峰值约 300 MB；Android 会话常驻约 275 MB。
+
+---
+
+## 二、桌面部署（约 5 分钟）
+
+### 1. 取模型
+
+```powershell
+pwsh scripts/fetch_model.ps1          # Windows
+./scripts/fetch_model.sh              # macOS / Linux
 ```
-crates/xasr-kernels   com.xasr 自定义算子（Swoosh / LayoutChain / EwChain / QGemm）
-        ↑
-crates/xasr-core      fbank / encoder / transducer / stream / srt / wav / device
-        ↑
-crates/xasr-cli       桌面 CLI（decode/stream/track + examples 探针）
-crates/xasr-jni       Android JNI（create/feed/finish/buildTrackCb/cut/reset/destroy）
+
+脚本会下载 Release 里的 zip，校验大小（169,811,057 B）与 SHA256，解压成
+`models/xasr-3840ms-int8/{encoder,decoder,joiner}.onnx + tokens.txt`，
+再把 Release 附带的 `SHA256SUMS.txt` 取回来逐文件复核。校验不通过不会写盘；已有模型时直接跳过。
+
+模型包由 GitHub Release 分发（仓库不含权重），该 Release 下有 3 个资产：
+
+| 资产 | 内容 |
+|---|---|
+| `xasr-zh-en-zipformer2-chunk3840ms-int8mix-onnxsim.zip` | 四个模型文件，169,811,057 B |
+| `SHA256SUMS.txt` | 逐文件哈希，`fetch_model` 用它做二次校验 |
+| `model_info.txt` | 相对官方原版的改动口径，与 [`docs/MODELS.md`](./docs/MODELS.md) 一致 |
+
+发布页：[model-xasr-zh-en-chunk3840ms-int8mix](https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/tag/model-xasr-zh-en-chunk3840ms-int8mix)。
+手动下载也可以，地址与逐文件校验值见 [`docs/MODELS.md`](./docs/MODELS.md)。
+
+### 2. 编译
+
+```bash
+cargo build --release -p xasr-cli
+# 产物：target/release/xasr-cli（Windows 为 xasr-cli.exe）
 ```
 
-- `xasr-kernels` 只依赖 `ort`，不反向依赖核心链路；生产可用 feature 裁剪：
+Windows 分两种情况：
 
+- **装了 Visual Studio Build Tools**（默认 MSVC 工具链）：上面的命令直接可用。
+- **没有 MSVC**：用 GNU 工具链 + MinGW，步骤是
   ```powershell
-  cargo build --release -p xasr-jni --no-default-features --features swoosh,layout
+  rustup override set stable-x86_64-pc-windows-gnu
+  # 按 .cargo/config.example.toml 填本机 MinGW 的 gcc 路径，另存为 .cargo/config.toml
   ```
+  如果 MinGW 的 `ld` 因为仓库路径含中文而报错，在同一个文件里加
+  `[build] target-dir = "C:/xasr-target"`，把产物放到纯 ASCII 路径下。
 
-- 融合模型必须在运行时注册 `com.xasr` 域；标准 sherpa AAR 不含该域。
-- 线程策略在 `xasr-core::device`：`在线核/2`，clamp 3..=6；≥38℃→4、≥42℃→3。真机实测大核亲和无收益（M600 Pro 可用核仅 0-7、大核 2 个）：CLI `--pin` 保留作诊断，JNI 默认关、`setPinAffinity(true)` 可开；A/B 脚本：`pwsh scripts/pin_ab.ps1 -Bin <android-cli>`。joiner 会话线程 App 内保持 1（track 交错管线多线程反而慢），离线 decode 可 `--join-threads 4`。
+`.cargo/config.toml` 是**本机覆盖文件，不入库**；模板在 `.cargo/config.example.toml`。
+Linux / macOS 不需要这个文件。
+
+### 3. 准备音频
+
+CLI 只吃 16 kHz 单声道 PCM wav：
+
+```bash
+ffmpeg -i input.mp4 -ar 16000 -ac 1 -c:a pcm_s16le input16k.wav
+```
+
+### 4. 跑
+
+```bash
+# 整段识别，出文本 + SRT
+xasr-cli decode --models models/xasr-3840ms-int8 --wav input16k.wav \
+  --threads auto --txt out.txt --srt out.srt
+
+# 整轨字幕（与 App 的 buildTrackCb 同一条路径：切句 + 尾块自动补静音）
+xasr-cli track --models models/xasr-3840ms-int8 --wav input16k.wav \
+  --threads auto --txt out.json
+```
+
+`track` 输出 `[{"s":0.3,"e":5.1,"t":"…"}, …]`，时间单位是秒。
+
+### 5. ONNX Runtime 放哪
+
+`--ort` 现在是**可选**的。不传时按以下顺序查找，找到即用：
+
+1. 环境变量 `ORT_DYLIB_PATH`
+2. 可执行文件同目录，及其 `lib/` 子目录（推荐：把 `onnxruntime.dll` / `libonnxruntime.so` 和 `xasr-cli` 放一起）
+3. `--models` 指向的模型目录、当前目录
+4. 系统库目录（Linux：`/usr/lib`、`/usr/local/lib` 等；macOS：`/opt/homebrew/lib` 等）
+5. 最后交给系统加载器（PATH / ldconfig）
+
+只想指定目录也行：
+
+```bash
+xasr-cli decode --models models/xasr-3840ms-int8 --wav a.wav --ort /opt/onnxruntime/lib
+```
+
+ORT 官方包在 [onnxruntime releases](https://github.com/microsoft/onnxruntime/releases)（取 1.27.x 的
+`onnxruntime-*-x64` 压缩包），Python 环境里 `pip install onnxruntime==1.27.*` 后的
+`site-packages/onnxruntime/capi/` 里也有对应的动态库，拷出来即可。
+
+### 6. 自检（可选）
+
+```powershell
+pwsh scripts/setup-env.ps1          # Windows
+./scripts/check-env.sh              # macOS / Linux
+```
+
+逐项检查工具链、ORT、模型四个文件、构建产物；缺什么会直接给出下一步命令。
 
 ---
 
-## 构建
-
-本机无 MSVC/Windows SDK，使用 **GNU 工具链 + Strawberry MinGW**：
-
-- `rust-toolchain.toml` → `stable-x86_64-pc-windows-gnu`
-- `.cargo/config.toml` → linker `C:\Strawberry\c\bin\x86_64-w64-mingw32-gcc.exe`
-- MinGW `ld` 打不开中文路径 → 构建产物放 `C:/xasr-target`
-
-```powershell
-cargo build --release
-# 产物：C:/xasr-target/release/xasr-cli.exe
-```
-
-环境自检：
-
-```powershell
-pwsh scripts/setup-env.ps1
-```
-
-ONNX Runtime **不下载、不链接**：`ort` 用 `load-dynamic`，运行时加载现有 1.27 DLL：
+## 三、命令行速查
 
 ```
-C:/Users/fan/AppData/Local/hermes/hermes-agent/venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll
+xasr-cli <decode|stream|track> --models <dir> --wav <16k.wav> [选项]
 ```
-
-Android（一条命令出 `.so` 并直接落进 jniLibs）：
-
-```powershell
-pwsh scripts/build_android.ps1 -Out app/src/main/jniLibs/arm64-v8a
-# 产物：dist/android/arm64-v8a/libxasr_jni.so（约 1.6 MB，只支持 arm64-v8a）
-```
-
-> Windows 的 NDK 包里 `aarch64-linux-android30-clang` 是无扩展名的 sh 脚本，cargo 直接 exec 会报
-> os error 193；脚本统一用 `clang.exe` + `.cargo/config.toml` 里的 `-Clink-arg=--target=…30`。
-
-设备探针（NEON / exp-log 逐位）只能在 aarch64 上编译，需显式开 feature：
-
-```powershell
-cargo build --release --target aarch64-linux-android -p xasr-cli `
-  --features device-probes --example probe_selftest
-```
-
----
-
-## 用法
-
-```powershell
-C:/xasr-target/release/xasr-cli.exe decode `
-  --models models/xasr-3840ms-int8 `
-  --wav path/to/16k_mono.wav `
-  --ort path/to/onnxruntime.dll `
-  --threads 6 --tail-pad 2.1 `
-  --txt out.txt --srt out.srt
-```
-
-常用参数：
 
 | 参数 | 说明 |
 |---|---|
-| `--threads N` / `auto` | 显式线程数；auto 走设备档位 |
-| `--tail-pad 2.1` | 1920ms 模型补尾静音，否则最后约 2s 被吞 |
-| `--dump-fbank/--dump-enc/--dump-tokens` | 回归比对用 |
-| `--profile prefix` | 仅 `decode`，输出 chrome-trace（需官方全量 ORT .so） |
-| `--ep cpu/xnnpack/nnapi/nnapi-nocpu` | 执行后端，默认 CPU |
-| `--join-threads N` | joiner 会话线程数，默认 1。离线 decode（先编后解）用 4：decode −44%、e2e −3.9%、逐位一致；**App 的 track 交错路径勿用**（jt4 实测 +10%，jt2 中性） |
-| `--abatch` | joiner 自适应批（实验，默认关；jt1 −3.1% decode、jt4 +22%，否决） |
-| `--env-pool` | 三会话共用环境全局线程池（实验，默认关；track 实测 +8%，否决） |
-| `--pin auto/off/<cpus>` | 大核亲和（Linux/Android）。默认 off；`auto` 把 ORT 工作线程与调用线程钉到大核（见 `xasr_core::device`），打印拓扑与各线程亲和 |
-| `--ctx/--lam/--topk` | 上下文 n-gram 联合解码（外部集无收益，默认关） |
+| `--models <dir>` | 模型目录，需含 4 个文件 |
+| `--wav <file>` | 16 kHz 单声道 wav |
+| `--ort <path>` | ORT 库文件或所在目录；省略则自动查找 |
+| `--threads <N\|auto>` | ORT 线程数；`auto` = 在线核/2，夹在 3..6 |
+| `--txt <out>` | 文本；`track` 输出 JSON 分句 |
+| `--srt <out>` | `decode` 输出 SRT |
+| `--tail-pad <sec>` | 额外补尾静音。`track` 会自动对齐 chunk，一般不用；`decode` 若尾句被吞可加 2.1 |
+| `--ep <kind>` | `cpu`（默认）\| `xnnpack` \| `nnapi` \| `nnapi-nocpu` |
+| `--join-threads <N>` | joiner 会话线程数。离线 `decode` 用 4 更快；`track` 保持 1 |
+| `--quiet` | 不打印统计，只写结果文件 |
+| `-h/--help`、`-V/--version` | 帮助 / 版本 |
 
-整轨字幕（与 App 同语义，含切句与进度回调）：
+子命令差异：
 
-```powershell
-xasr-cli.exe track --models <dir> --wav <wav> --ort <dll> --threads 4 --tail-pad 2.1 --txt out.json
-```
-
-> **尾块自动补静音（2026-12-03）**：`build_track_cb` 现在按模型 metadata 的
-> `decode_chunk_len` 把尾部补到 chunk 边界，`--tail-pad` 只用来额外加余量。
-> 修复前的坑：3840ms chunk 的模型不补尾会**静默吞掉最后 2.47 s 语音**（实测最后一句止于 57.48 s，
-> 而不是 60.48 s），CLI 默认 `--tail-pad 0` 会踩到。
-
-### 手机端复现（与 App 同款口径）
-
-框架就是为端侧设计的，跑出 App 那份收益只需要三件事：同一份模型、`--threads auto`、
-`--pin auto`（App 的 JNI 默认就是自适应线程 + 大核亲和）。
-
-```bash
-# 设备端（aarch64 + ORT 1.27 .so）
-./xasr-cli track --models models/xasr-3840ms-int8 --wav 60s.wav \
-  --ort ./libonnxruntime.so --threads auto --pin auto --txt out.json
-```
-
-M600 Pro（12 核，A55×6 + A75×6）上的参考值，60 s 中文口播：
-
-| 配置 | load | track | rtf |
-|---|---:|---:|---:|
-| 3840ms + int8（当前生产） | 3.2 s | **7.2~7.4 s** | **0.12** |
-| 1920ms + int8（上一版） | 3.2 s | 8.3 s | 0.14 |
-
-差距全部来自 encoder（decode 两版都是 0.75~0.8 s）。若跑出 8 s 以上，先确认三件事：
-模型是不是 3840 那份、线程有没有落成 `auto`、设备有没有被别的东西占着（`--threads 4` 在
-12 核机上会少用两个大核）。
+- `decode`：先 fbank 全量、再 encode、再 greedy，适合整段识别与基准
+- `stream`：按 `--chunk-ms`（默认 130）切片喂入，返回每步当前整句，用于观察中间结果
+- `track`：整轨字幕，内部按最多 18 字切句，带进度回调，和 App 完全同一条实现
 
 ---
 
-## 模型包
+## 四、部署到 Android
 
-仓库里只留**当前生产模型**一份，且**权重不进 git**：本地目录 `models/xasr-3840ms-int8/`，
-分发走 GitHub Release 资产（App 的 `MODEL_URL` 就指向那个 zip）。
-
-| 包 | 用途 | 说明 |
-|---|---|---|
-| `models/xasr-3840ms-int8` | **生产**：3840ms chunk + 混合精度 + onnxsim | T=397 / decode_chunk_len=384；60s 音频 App 内 track 7.3s、rtf 0.12 |
-
-下载（Release 资产，169,811,057 B，sha256 `0f7c9c45…73edc33`）：
-
-```bash
-curl -L -o xasr.zip https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/\
-model-xasr-zh-en-chunk3840ms-int8mix/xasr-zh-en-zipformer2-chunk3840ms-int8mix-onnxsim.zip
-unzip xasr.zip -d models/xasr-3840ms-int8     # 4 个文件直接在根目录
-sha256sum -c SHA256SUMS.txt                   # 同一 Release 附逐文件校验
-```
-
-Release 页还附 `model_info.txt`，写明相对官方 X-ASR（zh-en / zipformer2）的每一处改动。
-
-历史变体（fp32 基准、1920 base、Swoosh combo、布局链、QGemm）已于 2026-12-03
-移出仓库，放在相邻目录 `_xasr_archive_20261203/`；下文实验记录里的 `models_1920*/…`
-路径都是那批归档的旧位置，仅作历史标注。
-
-SHA256、挂载要求、失败排查见 [`docs/MODELS.md`](./docs/MODELS.md)；清单脚本：
+端侧只有三样东西：`libxasr_jni.so`（Rust）+ `libonnxruntime.so`（1.27+，arm64-v8a）+ 模型目录。
+**完整流程、Gradle 配置、Java 调用、调参、排错见 [`docs/DEPLOY_ANDROID.md`](./docs/DEPLOY_ANDROID.md)**，这里只列五步：
 
 ```powershell
-pwsh scripts/models_manifest.ps1            # 生成 docs/models_manifest.json
-pwsh scripts/models_manifest.ps1 -Verify    # 校验
-```
-
----
-
-## 部署到 Android App
-
-框架的端侧形态只有三样东西：`libxasr_jni.so`（Rust）+ `libonnxruntime.so`（1.27+）+ 模型目录。
-**完整教程见 [`docs/DEPLOY_ANDROID.md`](./docs/DEPLOY_ANDROID.md)**，这里是五步速览：
-
-```powershell
-# 1. 编 .so 到 jniLibs（同时把 ORT 1.27 arm64-v8a 的 libonnxruntime.so 放同目录）
+# 1. 编 .so 到 jniLibs（脚本自动找 NDK；也可 -Ndk 指定）
 pwsh scripts/build_android.ps1 -Out app/src/main/jniLibs/arm64-v8a
 
-# 2. 换包名（JNI 符号硬绑 com.fan.shuatiku；不改包名就跳过，把类放进这个包即可）
+# 2. 换包名（JNI 符号默认硬绑 com.fan.shuatiku.XasrNative，改完要重编 .so）
 pwsh scripts/rename_jni_package.ps1 -Package com.your.app
 ```
 
-3. 拷 `android/XasrNative.java` 进工程（包名与上一步一致）。
-4. 首次启动下载模型 zip，解压到 `files/asr/xasr/`（`encoder.onnx` / `decoder.onnx` / `joiner.onnx` / `tokens.txt`），
-   校验 `sha256 0f7c9c45…`。170 MB 不要打进 APK。
+3. 把 `android/XasrNative.java` 拷进工程（包名与上一步一致），ORT 的 `libonnxruntime.so` 放同目录。
+4. 模型 170 MB 不要打进 APK：首次启动下载 zip → 解压到 `files/asr/xasr/` → 校验 SHA256。
 5. 调用：
 
 ```java
 XasrNative.ensureLoaded(ctx);
-long h = XasrNative.create(modelDir, ortSoPath, 0 /*线程自适应*/, 8 /*joiner批*/, true /*spin*/);
+long h = XasrNative.create(modelDir, ortSoPath, 0 /*线程自适应*/, 8 /*joiner 批*/, true /*spin*/);
 String json = XasrNative.buildTrackCb(h, pcm16kMono, 18, (done, total) -> !canceled);
 // → [{"s":0.3,"e":5.1,"t":"..."}, ...]
 ```
 
-一次性说清的几个点：
-
-- **`create()` 要 3.2 s 左右**（读 155 MB encoder）。长音频按 10 分钟切段、复用同一个 handle，
-  `buildTrack` 每次开头自动 reset，别反复 create/destroy。
-- **`threads=0` 是自适应**（在线核数/2，夹在 3..6）；12 核机落 6，8 核机落 4。
-- **尾块自动补静音**：`buildTrackCb` 会按 `decode_chunk_len` 对齐长度，不需要调用方补（2026-12-03 起）。
-- 常驻内存约 **275 MB**，60 s 中文口播 **7.3 s / rtf 0.12**（M600 Pro 实测）。
-- 只支持 **arm64-v8a**；v7a 未验证，别开。
-- 实时字幕不可行（160 ms 流式 rtf 2.0），产品形态是整段出字幕。
+要点：`create()` 要读 155 MB encoder，耗时约 3.2 s，**长音频按 10 分钟切段复用同一个 handle**，
+`buildTrackCb` 每次开头自动 `reset()`；`threads=0` 表示自适应；只支持 arm64-v8a；
+实时字幕不可行（160 ms 流式 RTF 约 2.0），产品形态是整段出字幕。
 
 ---
 
-## 验收
+## 五、作为 Rust 库使用
 
-四层：L0 构建 → L1 数值回归（逐位/等价）→ L2 精度（≥50 条 CER）→ L3 性能与稳定。
-**单条音频逐位通过不算精度证明**；墙钟不能判 <5% 的差异，只认 op 级 profile 节点匹配。
+```rust
+use xasr_core::encoder::{open_session_tuned, EpKind, StreamingEncoder};
+use xasr_core::stream::StreamSession;
+use xasr_core::transducer::Transducer;
 
-```powershell
-pwsh scripts/ci.ps1                         # L0
-pwsh scripts/parity.ps1 -Wav <60s.wav> -Models <dir> -Threads 6 -Update
+// 1) 先建 ORT 环境（load-dynamic：自己指定动态库路径）
+let env = ort::init_from("path/to/onnxruntime.dll")?.build()?;
+
+// 2) 三个会话 + encoder 包装（threads = 0 表示自适应；spin 一般开）
+let enc = StreamingEncoder::new(open_session_tuned(&env, enc_path, threads, EpKind::Cpu, true)?)?;
+let dec = open_session_tuned(&env, dec_path, 1, EpKind::Cpu, true)?;
+let join = open_session_tuned(&env, join_path, 1, EpKind::Cpu, true)?;
+let tr = Transducer::new(dec, join, tokens_path)?;   // tokens_path: &str
+
+// 3) 整轨字幕，回调返回 false 即可取消
+let mut sess = StreamSession::new(enc, tr)?;
+let segs = sess.build_track_cb(&pcm, 18, |done, total| true)?;
 ```
 
-完整口径、报告 JSON 格式、设备矩阵见 [`docs/ACCEPTANCE.md`](./docs/ACCEPTANCE.md)。
+模块划分：`fbank`（kaldi 对齐）、`encoder`（会话与执行后端）、`transducer`（greedy 解码）、
+`stream`（流式 / 整轨）、`srt`（时间戳与断句）、`wav`（读取）、`device`（线程与大小核策略）。
+`xasr-kernels` 是可选的融合算子集合，发布模型不需要，默认 feature 全开也不影响加载标准模型。
 
 ---
 
-## 目录
+## 六、性能参考
+
+数据来自 M600 Pro（12 核：6×A55 + 6×A75，Android 11），60 s 中文口播，4 线程
+（`--threads auto` 在 12 核机落 6，数值同量级或略好）：
+
+| 配置 | 模型加载 | 整轨耗时 | RTF |
+|---|---:|---:|---:|
+| 3840 ms chunk + int8（当前模型） | 3.2 s | **7.2~7.4 s** | **0.12** |
+| 1920 ms chunk + int8（上一版） | 3.2 s | 8.3 s | 0.14 |
+
+两版输出互比 CER 1.67%（内容等价），encoder 逐位对齐通过。
+
+- 差距几乎全在 encoder（`decode` 两版都是 0.75~0.8 s）。
+- 桌面 x86 上同一模型 60 s 音频 encode 通常在 1 s 量级，取决于核数与 ORT 线程设置。
+- **加速来自模型导出与量化策略，不来自"用 Rust 重写"**：同模型下 Rust 与 sherpa-onnx
+  差距 ≤2%；chunk 加大、MatMul-int8/Conv-fp32 混合精度、onnxsim 才是主要来源。
+  推导过程与实测边界见 [`experiments/docs/PERF_BOUNDARY.md`](./experiments/docs/PERF_BOUNDARY.md)。
+
+调参建议：
+
+| 场景 | 建议 |
+|---|---|
+| 桌面离线 | `--threads auto` 或物理核数；`--join-threads 4` |
+| 手机 App | `threads=0`、`batch=8`、`spin=true`，大核亲和默认开 |
+| 跑不出参考值 | 先确认模型是 3840 那份、线程真的落成 `auto`、设备没被别的负载占着 |
+
+---
+
+## 七、验收
+
+四层，缺一层都不算"生产就绪"：
+
+| 层 | 内容 | 命令 |
+|---|---|---|
+| L0 | 编译 / 单测 / clippy | `pwsh scripts/ci.ps1` |
+| L1 | 同模型同线程逐位回归（fbank / encoder / tokens / 文本） | `pwsh scripts/parity.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8 -Threads 6 -Update` |
+| L2 | ≥50 条 / ≥60 分钟 / ≥5 域 的 CER | `python experiments/tools/eval_vs_cloud.py …` |
+| L3 | op 级 profile、CPU 秒、RSS、30 分钟稳定性 | `python experiments/tools/prof_sum.py …` |
+
+单条音频逐位通过不算精度证明；墙钟不足以判 <5% 的差异，只认节点级 profile。
+口径、报告 JSON 格式见 [`docs/ACCEPTANCE.md`](./docs/ACCEPTANCE.md)。
+
+---
+
+## 八、常见问题
+
+**`无法加载 ONNX Runtime`**
+库路径不对、版本低于 1.27、或位数/架构不符。把对应平台的动态库放到 `xasr-cli` 同目录，
+或设 `ORT_DYLIB_PATH`，或用 `--ort` 指定目录。
+
+**`模型目录缺少 tokens.txt`**
+`--models` 指错目录，或 zip 没解开。四个文件必须平铺在同一个目录里。
+
+**最后一句被吞**
+`decode` 尾块不足一个 chunk 时需要 `--tail-pad 2.1`；`track` 和 JNI 已按
+`decode_chunk_len` 自动补静音，不需要处理。
+
+**Android `UnsatisfiedLinkError`**
+ABI 没打进 APK（只允许 `abiFilters "arm64-v8a"`），或包名与 JNI 符号不一致，
+用 `scripts/rename_jni_package.ps1` 统一改后重新编译。
+
+**Windows 编译报 `os error 193` / `ld` 打不开中文路径**
+前者是 NDK 的 `*-clang` 是 sh 脚本，用 `build_android.ps1`（内部走 `clang.exe`）；
+后者把 `target-dir` 指到纯 ASCII 路径，见 `.cargo/config.example.toml`。
+
+**跑出来比参考值慢很多**
+确认不是 1920 老模型、`--threads` 不是被显式压到 4（12 核机）、设备没在降频。
+
+---
+
+## 九、仓库结构
 
 ```
-crates/xasr-kernels/   自定义算子与算子域
-crates/xasr-core/      fbank/encoder/transducer/stream/srt/wav/device
-crates/xasr-cli/       CLI 与 examples 探针
-crates/xasr-jni/       Android JNI（符号硬绑 com.fan.shuatiku.XasrNative，可脚本改）
-android/               App 接入用的 Java 桥（XasrNative.java，可直接拷）
-tools/                 实验脚本（图手术/量化/评测/画像）
-docs/                  EXPERIMENTS / PERF_BOUNDARY / MODELS / DEPLOY_ANDROID / ACCEPTANCE / ROADMAP / RELEASES
-scripts/               setup-env / ci / parity / models_manifest / build_android / rename_jni_package
-models/                当前生产模型（xasr-3840ms-int8，不进 git，Release 分发）
+crates/xasr-core/        推理链路：fbank / encoder / transducer / stream / srt / wav / device
+crates/xasr-kernels/     com.xasr 融合算子（可选，发布模型不需要）
+crates/xasr-cli/         桌面 CLI 与诊断 examples
+crates/xasr-jni/         Android JNI（导出 create/feed/finish/buildTrackCb/cut/reset/destroy）
+android/                 Java 桥 XasrNative.java，可直接拷进 App 工程
+scripts/                 fetch_model / setup-env / build_android / parity / ci / models_manifest
+docs/                    MODELS / DEPLOY_ANDROID / ACCEPTANCE / INVARIANTS / ROADMAP / RELEASES
+experiments/             实验脚本与实验记录（部署不需要，见 experiments/README.md）
+tests/golden/            L1 逐位回归基线（只存哈希）
+models/                  模型权重，gitignore，走 Release 分发
 ```
 
----
-
-## 硬约束（不要改）
-
-1. `pl` 自己维护，每步 += `decode_chunk_len`（16/192）；用 `new_processed_lens` 会让时间轴错位一半。
-2. 160ms 模型每 160ms 一次 encoder、每次输出 4 帧（40ms/帧）；时间戳 = 帧号 × 0.04s。
-3. 状态张量全零初始化，batch=1；输出 `new_*` 按名字（去掉 `new_`）回填。
-4. fbank 边界必须 reflect；预加重必须帧内做。
-5. 尾部不足 29 帧的音频直接丢（<0.29s）；在意句尾就补静音帧。
-
----
-
-## 文档
+文档索引：
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/DEPLOY_ANDROID.md`](./docs/DEPLOY_ANDROID.md) | **部署到 Android App**：编译 .so、打包、模型下发、Java 接入、调参、排错 |
-| [`docs/EXPERIMENTS.md`](./docs/EXPERIMENTS.md) | 25 轮实验总账、已证伪路线、七条经验 |
-| [`docs/EXPERIMENTS_FULL.md`](./docs/EXPERIMENTS_FULL.md) | 原始全文（含命令、数据、踩坑） |
-| [`docs/PERF_BOUNDARY.md`](./docs/PERF_BOUNDARY.md) | 框架层加速空间实测：Rust 胶水占比、Amdahl 上限、与 sherpa 的同构分析 |
-| [`docs/MODELS.md`](./docs/MODELS.md) | 包清单、SHA256、算子与挂载要求 |
+| [`docs/DEPLOY_ANDROID.md`](./docs/DEPLOY_ANDROID.md) | Android 全流程：编译 .so、Gradle、模型下发、Java 接入、调参、排错 |
+| [`docs/MODELS.md`](./docs/MODELS.md) | 模型包、SHA256、加载规则、失败排查 |
 | [`docs/ACCEPTANCE.md`](./docs/ACCEPTANCE.md) | 四层验收、测量规范、报告格式 |
-| [`docs/ROADMAP.md`](./docs/ROADMAP.md) | P0 发版闭环、P1 验收/设备矩阵、决策记录 |
-| [`docs/RELEASES.md`](./docs/RELEASES.md) | 发布记录与回滚信息 |
+| [`docs/INVARIANTS.md`](./docs/INVARIANTS.md) | 时间轴 / 状态张量 / fbank 等实现约束，改链路前必读 |
+| [`docs/ROADMAP.md`](./docs/ROADMAP.md) · [`docs/RELEASES.md`](./docs/RELEASES.md) | 计划与发布记录 |
+| [`experiments/README.md`](./experiments/README.md) | 融合 / 量化 / 评测脚本与实验结论 |
 
 ---
 
-## 已知限制
+## 十、已知限制
 
-- CLI 只吃 16k 单声道 wav；mp4/m4a 解码在 App 侧（Java）。
-- 无 VAD；静音占比低且切段伤精度，已判不做。
-- 实时字幕不可行（160ms 流式 RTF 2.02）；产品形态是整段出字幕。
-- 精度弱项：快语速喜剧/俚语、纯音乐（域外）。
-- 所有性能结论来自一台 M600 Pro；8 核/有 i8mm 机型未验证。
+- CLI 只吃 16 kHz 单声道 wav；mp4/m4a 解码在 App 侧或先用 ffmpeg 转换。
+- 无 VAD；静音占比低，切段反而伤精度，已判定不做。
+- 实时字幕不可行（160 ms 流式 RTF 约 2.0），产品形态是整段出字幕。
+- 精度弱项：快语速喜剧 / 俚语、纯音乐等域外内容。
+- 性能结论主要来自一台 M600 Pro；8 核与带 i8mm 的机型未做设备矩阵验证。
+- macOS 走同一套源码，未在真机验证。
 
-MIT License.
+## 许可
+
+MIT License，见 [`LICENSE`](./LICENSE)。

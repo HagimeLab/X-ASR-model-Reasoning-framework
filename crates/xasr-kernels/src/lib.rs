@@ -1,6 +1,6 @@
 //! com.xasr 自定义算子集合。
 //!
-//! 这些算子由 `tools/fuse_*.py` 做图手术后挂进 ONNX encoder，生产路径通过
+//! 这些算子由 `experiments/tools/fuse_*.py` 做图手术后挂进 ONNX encoder，生产路径通过
 //! `xasr_core::xasr_op_domain()` 注册。把算子从 `xasr-core` 拆出来，是为了：
 //!
 //! 1. 生产二进制可以按 feature 裁剪——没有对应算子的模型不需要链接该核；

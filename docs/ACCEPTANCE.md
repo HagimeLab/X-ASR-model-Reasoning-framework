@@ -25,7 +25,7 @@
 适用：同模型、同二进制、同线程数、只改代码不改图。
 
 ```powershell
-xasr-cli.exe decode --models models_1920_int8_swoosh_combo/sim `
+xasr-cli decode --models models/xasr-3840ms-int8 `
   --wav ext_easy_60s.wav --ort onnxruntime.dll --threads 4 --tail-pad 2.1 `
   --dump-fbank f.bin --dump-enc e.bin --dump-tokens t.json --txt out.txt
 ```
@@ -145,7 +145,7 @@ xasr-cli.exe decode --models models_1920_int8_swoosh_combo/sim `
 {
   "date": "2026-11-23",
   "tag": "combo-6t",
-  "model": {"package": "models_1920_int8_swoosh_combo", "encoder_sha256": "874c94b4..."},
+  "model": {"package": "xasr-3840ms-int8", "encoder_sha256": "4afa7efd..."},
   "binary": {"sha256": "...", "threads": 6},
   "device": {"name": "M600 Pro", "soc": "ums512", "online_cores": 12, "temp_start_c": 24.0},
   "accuracy": {"clips": 50, "minutes": 62.0, "micro_cer": 0.2106, "baseline_cer": 0.2112,
@@ -169,17 +169,17 @@ pwsh scripts/ci.ps1
 
 # L1（需要一段 16k 单声道 wav）
 pwsh scripts/parity.ps1 -Wav tests/data/ext_easy_60s.wav `
-  -Models models_1920_int8_swoosh_combo/sim -Threads 4 -Update
+  -Models models/xasr-3840ms-int8 -Threads 4 -Update
 
 # L2（把评测集准备好后）
-python tools/eval_vs_cloud.py --models models_1920_int8_swoosh_combo/sim
+python experiments/tools/eval_vs_cloud.py --models models/xasr-3840ms-int8
 
 # L3（设备端）
 adb shell "cd /data/local/tmp/xasr && ./xasr-cli decode --profile p.json ..."
-python tools/prof_sum.py p.json --chunks 32
-python tools/prof_gemm.py p.json --chunks 32
+python experiments/tools/prof_sum.py p.json --chunks 32
+python experiments/tools/prof_gemm.py p.json --chunks 32
 ```
 
 ---
 
-验收数据怎么读、哪些路线已判死，见 [`EXPERIMENTS.md`](./EXPERIMENTS.md)；包与算子见 [`MODELS.md`](./MODELS.md)。
+验收数据怎么读、哪些路线已判死，见 [`EXPERIMENTS.md`](../experiments/docs/EXPERIMENTS.md)；包与算子见 [`MODELS.md`](./MODELS.md)。

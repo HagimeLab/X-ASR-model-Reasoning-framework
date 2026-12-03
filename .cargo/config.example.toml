@@ -1,0 +1,21 @@
+# 本机覆盖配置示例（仓库不跟踪真正的 .cargo/config.toml）
+#
+#   cp .cargo/config.example.toml .cargo/config.toml
+#
+# 只在需要时改：默认配置对绝大多数机器（Windows MSVC / Linux / macOS）开箱可编译。
+
+# --- 可选：构建产物放到仓库外（MinGW 的 ld 打不开含中文的路径时必开）---
+# [build]
+# target-dir = "C:/xasr-target"
+
+# --- Windows + GNU 工具链（没有 MSVC 时）---
+# 先 rustup override set stable-x86_64-pc-windows-gnu，再填本机 MinGW 的 gcc 路径：
+# [target.x86_64-pc-windows-gnu]
+# linker = "C:\\Strawberry\\c\\bin\\x86_64-w64-mingw32-gcc.exe"
+
+# --- Android 交叉编译 ---
+# 一般不用手改：scripts/build_android.ps1 / .sh 会自己把 NDK clang 传给 cargo。
+# 只想手动 cargo build 时才需要下面这段：
+# [target.aarch64-linux-android]
+# linker = "/path/to/android-ndk/toolchains/llvm/prebuilt/<host>/bin/clang"
+# rustflags = ["-Clink-arg=--target=aarch64-linux-android30"]

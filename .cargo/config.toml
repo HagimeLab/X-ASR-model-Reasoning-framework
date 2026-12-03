@@ -1,9 +1,0 @@
-[build]
-target-dir = "C:/xasr-target"
-
-[target.x86_64-pc-windows-gnu]
-linker = "C:\\Strawberry\\c\\bin\\x86_64-w64-mingw32-gcc.exe"
-
-[target.aarch64-linux-android]
-linker = "D:/android-ndk-r28c/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe"
-rustflags = ["-Clink-arg=--target=aarch64-linux-android30"]

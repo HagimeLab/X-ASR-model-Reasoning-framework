@@ -2,11 +2,11 @@
 #
 #   pwsh scripts/ci.ps1
 #   pwsh scripts/ci.ps1 -Strict                       # fmt 与 clippy 警告也阻断
-#   pwsh scripts/ci.ps1 -Wav tests/data/easy_60s.wav -Models models_1920_int8_swoosh_combo/sim -Threads 6
+#   pwsh scripts/ci.ps1 -Wav 60s.wav -Models models/xasr-3840ms-int8 -Threads 6
 #
 param(
     [string]$Wav = "",
-    [string]$Models = "models_1920_int8_swoosh_combo/sim",
+    [string]$Models = "",
     [int]$Threads = 6,
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [switch]$Strict,
@@ -76,8 +76,14 @@ else { Write-Host "[FAIL] 编译失败" -ForegroundColor Red; $checkOut | Select
 # 5) 可选 L1
 if ($Wav) {
     Step "L1 parity"
-    & (Join-Path $PSScriptRoot "parity.ps1") -Wav $Wav -Models $Models -Threads $Threads
-    if ($LASTEXITCODE -ne 0) { $fail++ }
+    if (-not $Models) { $Models = "models/xasr-3840ms-int8" }
+    if (-not (Test-Path -LiteralPath (Join-Path $Root $Models))) {
+        Write-Host "[FAIL] 模型目录不存在：$Models（先跑 scripts/fetch_model.ps1，或用 -Models 指定）" -ForegroundColor Red
+        $fail++
+    } else {
+        & (Join-Path $PSScriptRoot "parity.ps1") -Wav $Wav -Models $Models -Threads $Threads
+        if ($LASTEXITCODE -ne 0) { $fail++ }
+    }
 } else {
     Write-Host ""
     Write-Host "跳过 L1（未提供 -Wav）。完整口径见 docs/ACCEPTANCE.md。" -ForegroundColor DarkGray

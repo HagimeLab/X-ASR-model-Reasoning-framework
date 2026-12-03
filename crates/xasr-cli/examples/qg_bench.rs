@@ -43,7 +43,11 @@ fn main() {
     dirs.sort();
     println!(
         "iters={iters} ref={ref_mode}  (单线程, K-major sdot vs {})",
-        if is_f32 { "ORT MLAS fp32 MatMul" } else { "ORT MLAS DQMatMul" }
+        if is_f32 {
+            "ORT MLAS fp32 MatMul"
+        } else {
+            "ORT MLAS DQMatMul"
+        }
     );
     println!(
         "{:>16} {:>10} {:>10} {:>8} {:>14}",

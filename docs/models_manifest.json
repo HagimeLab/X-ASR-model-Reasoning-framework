@@ -1,115 +1,28 @@
 {
-  "generated_at": "2026-11-24T00:00:45+08:00",
+  "generated_at": "2026-12-03T19:22:26+08:00",
   "root": ".",
   "packages": [
     {
-      "package": "models_1920",
-      "subdir": "eval_dir",
-      "path": "models_1920/eval_dir",
-      "role": "fp32 真值基准（桌面对齐/精度裁决）",
-      "total_bytes": 614586885,
+      "package": "xasr-3840ms-int8",
+      "subdir": "",
+      "path": "models/xasr-3840ms-int8",
+      "role": "生产：3840ms chunk + int8 混合精度 + onnxsim",
+      "total_bytes": 169810641,
       "files": [
         {
           "name": "encoder.onnx",
-          "size": 592958528,
-          "sha256": "4b631cb46ae8d9210e84887d71970bc149eddd49b7bc59a32dba57bc229c9bc5"
+          "size": 155861262,
+          "sha256": "4afa7efd3cfc550d73db8e3e70821446a1deb037f252dfc936872c912ef02d30"
         },
         {
           "name": "decoder.onnx",
-          "size": 11309084,
-          "sha256": "3658368d274a5d5fd39a7ac20c46bed0ad9cfea1f0feddef30d5d89797c1f499"
+          "size": 11309085,
+          "sha256": "33769e39310ba38a7e44e72b9ea5a393b855536339c1a56a302a00fc26566a66"
         },
         {
           "name": "joiner.onnx",
-          "size": 10260467,
-          "sha256": "03781c98165a2385024c9cecdd2b6b13310d81db23a62c7da420782c2915cf81"
-        },
-        {
-          "name": "tokens.txt",
-          "size": 58806,
-          "sha256": "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"
-        }
-      ]
-    },
-    {
-      "package": "models_1920_int8",
-      "subdir": "sim",
-      "path": "models_1920_int8/sim",
-      "role": "base（混合精度 + onnxsim）",
-      "total_bytes": 168586033,
-      "files": [
-        {
-          "name": "encoder.onnx",
-          "size": 154636721,
-          "sha256": "318f201f75b6bd8aec7e6df61ef3a39d54b9942a7d32862d06e5d050faedc141"
-        },
-        {
-          "name": "decoder.onnx",
-          "size": 11309084,
-          "sha256": "3658368d274a5d5fd39a7ac20c46bed0ad9cfea1f0feddef30d5d89797c1f499"
-        },
-        {
-          "name": "joiner.onnx",
-          "size": 2581422,
-          "sha256": "c0815405d1721f5b4e54998d1d12fb1bb3543639d830ce350edbc00c930b61f8"
-        },
-        {
-          "name": "tokens.txt",
-          "size": 58806,
-          "sha256": "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"
-        }
-      ]
-    },
-    {
-      "package": "models_1920_int8_swoosh_combo",
-      "subdir": "sim",
-      "path": "models_1920_int8_swoosh_combo/sim",
-      "role": "生产候选（Swoosh 融合）",
-      "total_bytes": 168506652,
-      "files": [
-        {
-          "name": "encoder.onnx",
-          "size": 154557340,
-          "sha256": "874c94b418c9855f2611a9cc700c7ec98678546bbacb183661c609168ce7c9ec"
-        },
-        {
-          "name": "decoder.onnx",
-          "size": 11309084,
-          "sha256": "3658368d274a5d5fd39a7ac20c46bed0ad9cfea1f0feddef30d5d89797c1f499"
-        },
-        {
-          "name": "joiner.onnx",
-          "size": 2581422,
-          "sha256": "c0815405d1721f5b4e54998d1d12fb1bb3543639d830ce350edbc00c930b61f8"
-        },
-        {
-          "name": "tokens.txt",
-          "size": 58806,
-          "sha256": "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"
-        }
-      ]
-    },
-    {
-      "package": "models_1920_int8_swoosh_combo_ly",
-      "subdir": "sim",
-      "path": "models_1920_int8_swoosh_combo_ly/sim",
-      "role": "combo + LayoutChain（等价候选，不强制上线）",
-      "total_bytes": 168509645,
-      "files": [
-        {
-          "name": "encoder.onnx",
-          "size": 154560333,
-          "sha256": "ed0c730e4d63bf8a3bcf89957d38da3f371cbdda52cb073c780bedab1f347d19"
-        },
-        {
-          "name": "decoder.onnx",
-          "size": 11309084,
-          "sha256": "3658368d274a5d5fd39a7ac20c46bed0ad9cfea1f0feddef30d5d89797c1f499"
-        },
-        {
-          "name": "joiner.onnx",
-          "size": 2581422,
-          "sha256": "c0815405d1721f5b4e54998d1d12fb1bb3543639d830ce350edbc00c930b61f8"
+          "size": 2581488,
+          "sha256": "fb22dba57ee6976d421aa893a12d2a5a65b045f3a9cd505978884ea2abc2af6b"
         },
         {
           "name": "tokens.txt",

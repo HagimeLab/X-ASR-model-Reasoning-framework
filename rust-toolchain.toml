@@ -1,2 +1,6 @@
 [toolchain]
-channel = "stable-x86_64-pc-windows-gnu"
+# 只声明稳定通道，不绑定宿主三元组：clone 后各平台直接用本机工具链即可。
+# Windows 上没有 MSVC 的机器可在仓库目录内执行：
+#   rustup override set stable-x86_64-pc-windows-gnu
+# 并按 .cargo/config.example.toml 配置 MinGW 链接器。
+channel = "stable"

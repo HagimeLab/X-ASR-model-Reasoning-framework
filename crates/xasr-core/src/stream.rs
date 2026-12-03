@@ -155,11 +155,12 @@ impl StreamSession {
         mut cb: F,
     ) -> Result<Vec<(f32, f32, String)>> {
         /* 尾块补静音：encoder 每步要凑满 decode_chunk_len 帧才推进，不足一个 chunk
-           的尾巴会被直接吞掉。3840ms chunk 的模型实测丢 2.47s（最后一句只剩到 57.48s），
-           补到 chunk 边界即可说全；CLI 的 --tail-pad 只是在此之上额外加余量。 */
+        的尾巴会被直接吞掉。3840ms chunk 的模型实测丢 2.47s（最后一句只剩到 57.48s），
+        补到 chunk 边界即可说全；CLI 的 --tail-pad 只是在此之上额外加余量。 */
         let chunk_samples = self.encoder.chunk_frames() * 640; // 1 帧 40ms = 640 样本
         let padded: Vec<f32>;
-        let pcm: &[f32] = if chunk_samples > 0 && !pcm.is_empty() && pcm.len() % chunk_samples != 0 {
+        let pcm: &[f32] = if chunk_samples > 0 && !pcm.is_empty() && pcm.len() % chunk_samples != 0
+        {
             let pad = chunk_samples - pcm.len() % chunk_samples;
             padded = [pcm, &vec![0.0f32; pad][..]].concat();
             &padded

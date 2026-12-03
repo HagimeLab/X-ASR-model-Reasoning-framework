@@ -1,10 +1,9 @@
-# 生成 / 校验模型包清单（只记录 size + SHA256，不把权重进 git）
+# 生成 / 校验模型包清单（只记录 size + SHA256，权重本身不进 git）
 #
-#   pwsh scripts/models_manifest.ps1
-#   pwsh scripts/models_manifest.ps1 -Verify
-#   pwsh scripts/models_manifest.ps1 -Markdown
-#   pwsh scripts/models_manifest.ps1 -Package models_1920_int8_swoosh_combo
-#
+#   pwsh scripts/models_manifest.ps1                 # 扫描 models/*，写入 docs/models_manifest.json
+#   pwsh scripts/models_manifest.ps1 -Verify         # 按清单校验现有文件
+#   pwsh scripts/models_manifest.ps1 -Markdown       # 打印可粘贴的 Markdown 表格
+#   pwsh scripts/models_manifest.ps1 -Package xasr-3840ms-int8
 param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [string]$Out = "",
@@ -21,48 +20,61 @@ $filesOfInterest = @("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"
 
 function Get-Role([string]$name) {
     switch -Wildcard ($name) {
-        "models_1920_int8_swoosh_combo_ly" { return "combo + LayoutChain（等价候选，不强制上线）" }
-        "models_1920_int8_swoosh_combo"    { return "生产候选（Swoosh 融合）" }
-        "models_1920_int8"                 { return "base（混合精度 + onnxsim）" }
-        "models_1920"                      { return "fp32 真值基准（桌面对齐/精度裁决）" }
-        default                            { return "未分类" }
+        "*3840*" { return "生产：3840ms chunk + int8 混合精度 + onnxsim" }
+        "*1920*" { return "历史基线：1920ms chunk" }
+        default  { return "未分类" }
     }
 }
 
 function Get-Packages([string]$root, [string]$only) {
-    $dirs = Get-ChildItem -LiteralPath $root -Directory |
-        Where-Object { $_.Name -like "models_1920*" } |
-        Sort-Object Name
-    if ($only) { $dirs = $dirs | Where-Object { $_.Name -eq $only } }
+    $dirs = @()
+    $modelsRoot = Join-Path $root "models"
+    if (Test-Path -LiteralPath $modelsRoot) {
+        $dirs += Get-ChildItem -LiteralPath $modelsRoot -Directory
+    }
+    # 兼容旧布局：仓库根下的 models_xxx/子目录（用于校验历史清单）
+    $dirs += Get-ChildItem -LiteralPath $root -Directory |
+        Where-Object { $_.Name -like "models_*" } |
+        ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory -ErrorAction SilentlyContinue }
+
+    if ($only) {
+        $dirs = $dirs | Where-Object { $_.Name -eq $only -or $_.Parent.Name -eq $only }
+    }
 
     $result = @()
-    foreach ($d in $dirs) {
-        $subs = Get-ChildItem -LiteralPath $d.FullName -Directory |
-            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "encoder.onnx") }
-        foreach ($s in $subs) {
-            $files = @()
-            $total = 0
-            foreach ($f in $filesOfInterest) {
-                $p = Join-Path $s.FullName $f
-                if (Test-Path -LiteralPath $p) {
-                    $len = (Get-Item -LiteralPath $p).Length
-                    $total += $len
-                    $files += [ordered]@{
-                        name   = $f
-                        size   = $len
-                        sha256 = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower()
-                    }
+    $seen = @{}
+    foreach ($d in $dirs | Sort-Object FullName) {
+        $enc = Join-Path $d.FullName "encoder.onnx"
+        if (-not (Test-Path -LiteralPath $enc)) { continue }
+        $rel = $d.FullName.Substring($root.Length + 1).Replace("\", "/")
+        if ($seen.ContainsKey($rel)) { continue }
+        $seen[$rel] = $true
+
+        $files = @()
+        $total = 0
+        foreach ($f in $filesOfInterest) {
+            $p = Join-Path $d.FullName $f
+            if (Test-Path -LiteralPath $p) {
+                $len = (Get-Item -LiteralPath $p).Length
+                $total += $len
+                $files += [ordered]@{
+                    name   = $f
+                    size   = $len
+                    sha256 = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower()
                 }
             }
-            if ($files.Count -gt 0) {
-                $result += [ordered]@{
-                    package     = $d.Name
-                    subdir      = $s.Name
-                    path        = ("$($d.Name)/$($s.Name)").Replace("\", "/")
-                    role        = Get-Role $d.Name
-                    total_bytes = $total
-                    files       = $files
-                }
+        }
+        if ($files.Count -gt 0) {
+            $parentName = $d.Parent.Name
+            $pkgName = if ($parentName -eq "models") { $d.Name } else { $parentName }
+            $subName = if ($parentName -eq "models") { "" } else { $d.Name }
+            $result += [ordered]@{
+                package     = $pkgName
+                subdir      = $subName
+                path        = $rel
+                role        = Get-Role $d.Name
+                total_bytes = $total
+                files       = $files
             }
         }
     }
@@ -109,14 +121,14 @@ if ($Verify) {
     exit 1
 }
 
-$packages = Get-Packages $Root $Package
+$packages = @(Get-Packages $Root $Package)
 if ($packages.Count -eq 0) {
-    Write-Host "未找到模型包（models_1920*/{sim,eval_dir}）" -ForegroundColor Yellow
+    Write-Host "未找到模型包：models/* 下需要有含 encoder.onnx 的目录（先跑 scripts/fetch_model.ps1）" -ForegroundColor Yellow
     exit 1
 }
 
 $manifest = [ordered]@{
-    generated_at = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss+08:00")
+    generated_at = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssK")
     root         = "."
     packages     = $packages
 }
@@ -127,11 +139,11 @@ Write-Host "写入 $Out（$($packages.Count) 个包）" -ForegroundColor Green
 
 if ($Markdown) {
     Write-Host ""
-    Write-Host "| 包 | 文件 | 大小 (B) | SHA256 |"
+    Write-Host "| 包目录 | 文件 | 大小 (B) | SHA256 |"
     Write-Host "|---|---|---:|---|"
     foreach ($pkg in $packages) {
         foreach ($f in $pkg.files) {
-            Write-Host ("| ``{0}/{1}`` | ``{2}`` | {3} | ``{4}`` |" -f $pkg.package, $pkg.subdir, $f.name, $f.size, $f.sha256)
+            Write-Host ("| ``{0}`` | ``{1}`` | {2} | ``{3}`` |" -f $pkg.path, $f.name, $f.size, $f.sha256)
         }
     }
 }

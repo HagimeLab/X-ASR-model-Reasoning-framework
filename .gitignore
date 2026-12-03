@@ -1,13 +1,13 @@
-# ---- build output ----
+# ---- 构建产物 ----
 /target/
-# MinGW ld 无法处理中文路径，实际产物在 C:/xasr-target（仓库外）
+# MinGW 的 ld 打不开含中文的路径时，产物会被指到仓库外（见 .cargo/config.example.toml）
 C:/xasr-target/
 
-# ---- model weights / packages (体积大，走清单而非 git) ----
-models_1920/
-models_1920_int8/
-models_1920_int8_swoosh_combo/
-models_1920_int8_swoosh_combo_ly/
+# ---- 本机覆盖配置（模板是 .cargo/config.example.toml） ----
+/.cargo/config.toml
+
+# ---- 模型权重（体积大，走 Release 分发 + 清单校验，不进 git） ----
+/models/
 *.onnx
 *.onnx.data
 *.pt
@@ -17,23 +17,12 @@ models_1920_int8_swoosh_combo_ly/
 *.pcm
 *.wav
 
-# ---- 实验中间产物 ----
-work_kernel/models/
-work_kernel/calib/
-out/
+# ---- 打包 / 中间产物 ----
+/dist/
 *.zip
 *.apk
 *.so
 *.dll
-
-# ---- 双语 ASR 数据（代码/清单保留，音频与下载缓存不入库）----
-datasets/data/
-datasets/.cache/
-datasets/downloads/
-datasets/pilot/
-datasets/pilot_clean/
-datasets/_smoke*/
-datasets/_clean_smoke*/
 
 # ---- python ----
 __pycache__/
@@ -44,12 +33,3 @@ __pycache__/
 *.log
 *.tmp
 *.bak
-
-
-
-# 生产模型权重不进 git，由 GitHub Release 资产分发（App 的 MODEL_URL 指向它）
-/models/
-
-
-# 本地打包产物（.so / zip 由 build_android 生成，不入库）
-/dist/

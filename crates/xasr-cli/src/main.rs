@@ -14,7 +14,8 @@ struct Args {
     cmd: String,
     models: PathBuf,
     wav: PathBuf,
-    ort: String,
+    /// None = 未指定，按 resolve_ort 的候选顺序自动查找
+    ort: Option<PathBuf>,
     threads: usize,
     txt: Option<PathBuf>,
     srt: Option<PathBuf>,
@@ -43,20 +44,185 @@ struct Args {
     env_pool: bool,
 }
 
+const USAGE: &str = "\
+xasr-cli — X-ASR（Zipformer-Transducer）端侧离线语音识别 / 字幕
+
+用法:
+  xasr-cli <decode|stream|track> --models <dir> --wav <16k mono wav> [选项]
+
+子命令:
+  decode    整段识别：fbank → encoder → greedy → 文本 / SRT
+  stream   模拟流式喂音频（0.13s 一片），用于观察中间结果
+  track     整轨字幕：切句 + 进度回调，与 Android JNI 的 buildTrackCb 同一条路径
+
+必填:
+  --models <dir>        模型目录，需含 encoder.onnx / decoder.onnx / joiner.onnx / tokens.txt
+  --wav <file>          16 kHz 单声道 PCM wav（其他格式先 ffmpeg 转换）
+
+运行时:
+  --ort <path>          ONNX Runtime 动态库（文件或所在目录）。省略时按顺序查找：
+                        1) 环境变量 ORT_DYLIB_PATH
+                        2) 可执行文件同目录及其 lib/ 子目录
+                        3) 模型目录、当前目录
+                        4) 系统库路径（Linux/macOS）
+                        5) 交给系统加载器（PATH / ldconfig）
+  --ep <kind>           执行后端：cpu（默认）| xnnpack | nnapi | nnapi-nocpu
+  --threads <N|auto>    ORT 线程数，默认 4；auto = 在线核/2，夹在 3..6
+  --join-threads <N>    joiner 会话线程数，默认 1；离线 decode 用 4 更快，
+                        App 的 track 交错路径请保持 1
+
+输出:
+  --txt <out>           文本；track 子命令输出 JSON 分句
+  --srt <out>           decode 输出 SRT 字幕
+  --quiet               不打印统计，只写结果文件
+
+调优 / 诊断:
+  --tail-pad <sec>      额外补尾静音。track 已按模型 decode_chunk_len 自动对齐，
+                        正常不需要；decode 遇尾句被吞再加 2.1
+  --limit-seconds <s>   只处理前 N 秒
+  --chunk-ms <ms>       stream 的喂片长度，默认 130
+  --ctx <file> --lam <x> --topk <k>   上下文 n-gram 联合解码（默认关闭）
+  --pin <auto|off|cpus> 大核亲和（Linux/Android），默认 off
+  --profile <prefix>    仅 decode：导出 chrome-trace（需官方全量 ORT）
+  --dump-fbank/--dump-enc/--dump-tokens <file>   回归比对用的中间结果
+  --abatch / --env-pool 实验开关，默认关
+
+示例:
+  xasr-cli track  --models models/xasr-3840ms-int8 --wav 60s.wav --txt out.json
+  xasr-cli decode --models models/xasr-3840ms-int8 --wav 60s.wav --srt out.srt
+  xasr-cli decode --models models/xasr-3840ms-int8 --wav a.wav --ort /opt/onnxruntime/lib
+
+其他:
+  -h, --help     显示本帮助
+  -V, --version  显示版本
+";
+
 fn usage() -> ! {
-    eprintln!(
-        "usage: xasr-cli decode --models <dir> --wav <16k mono wav> --ort <onnxruntime.dll> \
-[--threads 4] [--txt out.txt] [--srt out.srt] [--dump-fbank f.bin] [--dump-enc f.bin] \
-[--dump-tokens f.json] [--limit-seconds 60] [--tail-pad 2.1] [--ep cpu|xnnpack|nnapi|nnapi-nocpu] [--ctx ctx.xng] [--lam 0.05] [--topk 3] [--blank-bonus 0] [--chunk-ms 130] [--quiet] \
-[--pin auto|off|<cpus>] [--join-threads 4] [--abatch] [--env-pool]"
-    );
+    eprint!("{USAGE}");
     std::process::exit(2)
+}
+
+fn help() -> ! {
+    print!("{USAGE}");
+    std::process::exit(0)
+}
+
+/// ONNX Runtime 动态库的候选文件名（按平台）。
+fn ort_dylib_names() -> Vec<String> {
+    let base = format!(
+        "{}onnxruntime{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    if cfg!(windows) {
+        vec![base]
+    } else {
+        // 部分发行包只带带版本号的 soname
+        vec![base.clone(), format!("{base}.1"), format!("{base}.1.27")]
+    }
+}
+
+fn pick_in_dir(dir: &Path) -> Option<PathBuf> {
+    for name in ort_dylib_names() {
+        let cand = dir.join(&name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+/// 解析 ONNX Runtime 路径：显式参数 > 环境变量 > 程序/模型/系统常见位置。
+///
+/// 返回 `None` 表示交给系统加载器（PATH、ldconfig 等），此时若仍失败会在初始化阶段报错。
+fn resolve_ort(explicit: Option<&Path>, models: &Path) -> Option<PathBuf> {
+    if let Some(p) = explicit {
+        if p.is_dir() {
+            if let Some(found) = pick_in_dir(p) {
+                return Some(found);
+            }
+        } else {
+            return Some(p.to_path_buf());
+        }
+    }
+
+    if let Ok(v) = std::env::var("ORT_DYLIB_PATH") {
+        if !v.is_empty() {
+            let p = PathBuf::from(v);
+            if p.is_dir() {
+                if let Some(found) = pick_in_dir(&p) {
+                    return Some(found);
+                }
+            } else if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            dirs.push(d.to_path_buf());
+            dirs.push(d.join("lib"));
+        }
+    }
+    dirs.push(models.to_path_buf());
+    dirs.push(models.join("lib"));
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd.clone());
+        dirs.push(cwd.join("lib"));
+    }
+
+    #[cfg(target_os = "linux")]
+    for d in [
+        "/usr/lib",
+        "/usr/local/lib",
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib/aarch64-linux-gnu",
+        "/opt/onnxruntime/lib",
+    ] {
+        dirs.push(PathBuf::from(d));
+    }
+    #[cfg(target_os = "macos")]
+    for d in [
+        "/opt/homebrew/lib",
+        "/usr/local/lib",
+        "/opt/onnxruntime/lib",
+    ] {
+        dirs.push(PathBuf::from(d));
+    }
+
+    for d in dirs {
+        if let Some(found) = pick_in_dir(&d) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// `--ort` 明确指了路径却加载不了时，给出可执行的排查提示。
+fn ort_error_hint(path: &Path) -> String {
+    format!(
+        "无法加载 ONNX Runtime：{}\n\
+         排查：\n\
+         1) 确认是这个平台的动态库（Windows 为 onnxruntime.dll，Linux 为 libonnxruntime.so，\
+         macOS 为 libonnxruntime.dylib）；\n\
+         2) 版本需 1.27 及以上（本框架按 ORT 1.27 API 编译）；\n\
+         3) 只支持 64 位；Android 请用 arm64-v8a 包；\n\
+         4) 也可以设置环境变量 ORT_DYLIB_PATH 指向该库，或用 --ort 指定所在目录。",
+        path.display()
+    )
 }
 
 fn parse_args() -> Args {
     let mut it = std::env::args().skip(1);
     let cmd = match it.next().as_deref() {
         Some(c @ ("decode" | "stream" | "track")) => c.to_string(),
+        Some("-h" | "--help" | "help") => help(),
+        Some("-V" | "--version") => {
+            println!("xasr-cli {}", env!("CARGO_PKG_VERSION"));
+            std::process::exit(0)
+        }
         _ => usage(),
     };
     let mut models = None;
@@ -87,7 +253,7 @@ fn parse_args() -> Args {
         match a.as_str() {
             "--models" => models = Some(PathBuf::from(val(&mut it))),
             "--wav" => wav = Some(PathBuf::from(val(&mut it))),
-            "--ort" => ort = Some(val(&mut it)),
+            "--ort" => ort = Some(PathBuf::from(val(&mut it))),
             "--threads" => {
                 let s = val(&mut it);
                 threads = if s.eq_ignore_ascii_case("auto") {
@@ -134,7 +300,7 @@ fn parse_args() -> Args {
         cmd,
         models: models.unwrap_or_else(|| usage()),
         wav: wav.unwrap_or_else(|| usage()),
-        ort: ort.unwrap_or_else(|| usage()),
+        ort,
         threads,
         txt,
         srt,
@@ -183,6 +349,26 @@ fn peak_rss_mb() -> Option<u64> {
     None
 }
 
+/// 按需装配环境：可选的全局线程池 + 构建。
+fn build_env(
+    eb: ort::environment::EnvironmentBuilder,
+    threads_eff: usize,
+    env_pool: bool,
+) -> Result<ort::environment::Environment> {
+    let eb = if env_pool {
+        let gtp = ort::environment::GlobalThreadPoolOptions::default()
+            .with_intra_threads(threads_eff)
+            .map_err(|e| anyhow::anyhow!("全局线程池配置失败: {e}"))?;
+        // 自旋保持 ORT 默认（开）：共享池内 encoder/joiner 相位交替，
+        // 热线程直接复用，无双池争核；关自旋会拖慢 encoder 的细粒度并行段（实测 +8%）。
+        eb.with_global_thread_pool(gtp)
+    } else {
+        eb
+    };
+    eb.build()
+        .map_err(|e| anyhow::anyhow!("ONNX Runtime 初始化失败: {e}"))
+}
+
 fn main() -> Result<()> {
     let args = parse_args();
     if args.threads == 0 {
@@ -194,44 +380,52 @@ fn main() -> Result<()> {
     }
     let t0 = Instant::now();
 
-    let env = {
-        let eb = ort::init_from(&args.ort)
-            .map_err(|e| anyhow::anyhow!("加载 ORT 失败 {}: {e}", args.ort))?;
-        let eb = if args.env_pool {
-            let threads_eff = if args.threads == 0 {
-                xasr_core::device::auto_threads()
-            } else {
-                args.threads
-            };
-            let gtp = ort::environment::GlobalThreadPoolOptions::default()
-                .with_intra_threads(threads_eff)
-                .map_err(|e| anyhow::anyhow!("全局线程池配置失败: {e}"))?;
-            // 自旋保持 ORT 默认（开）：共享池内 encoder/joiner 相位交替，
-            // 热线程直接复用，无双池争核；关自旋会拖慢 encoder 的细粒度并行段（实测 +8%）。
-            eb.with_global_thread_pool(gtp)
-        } else {
-            eb
-        };
-        eb.build()
-            .map_err(|e| anyhow::anyhow!("ORT 初始化失败: {e}"))?
-    };
-
+    // 先确认模型文件齐全，再碰运行时：缺东西时报错更直白。
     let enc_path = model_file(&args.models, "encoder", &["int8"])?;
     let dec_path = model_file(&args.models, "decoder", &[])?;
     let join_path = model_file(&args.models, "joiner", &["int8"])?;
     let tokens_path = args.models.join("tokens.txt");
     if !tokens_path.exists() {
-        bail!("缺 tokens.txt: {}", tokens_path.display());
+        bail!(
+            "模型目录缺少 tokens.txt：{}\n\
+             用 scripts/fetch_model.ps1（或 .sh）下载生产模型包，\
+             或用 --models 指向含 encoder.onnx / decoder.onnx / joiner.onnx / tokens.txt 的目录",
+            tokens_path.display()
+        );
     }
 
-    // 大核亲和：Encoder 档要在建 encoder 会话之前钉住调用线程（ORT 工作线程继承亲和），
-    // 建完即恢复；Self 档/Encoder 档之后再钉一次调用线程，让 fbank/decoder/joiner
-    // （都跑在调用线程上）落在大核。详见 device.rs 模块注释。
     let threads_eff = if args.threads == 0 {
         xasr_core::device::auto_threads()
     } else {
         args.threads
     };
+
+    let ort_path = resolve_ort(args.ort.as_deref(), &args.models);
+    let env = match &ort_path {
+        Some(p) => build_env(
+            ort::init_from(p).map_err(|_| anyhow::anyhow!(ort_error_hint(p)))?,
+            threads_eff,
+            args.env_pool,
+        )?,
+        None => {
+            // 没找到库文件：交给系统加载器（PATH / ldconfig）。这里静默掉 ort 内部的 panic 输出，
+            // 换成带排查步骤的错误，避免使用者看到一串 Rust panic。
+            let prev = std::panic::take_hook();
+            std::panic::set_hook(Box::new(|_| {}));
+            let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                build_env(ort::init(), threads_eff, args.env_pool)
+            }));
+            std::panic::set_hook(prev);
+            match attempt {
+                Ok(r) => r?,
+                Err(_) => bail!("{}", ort_error_hint(Path::new("(未找到)"))),
+            }
+        }
+    };
+
+    // 大核亲和：Encoder 档要在建 encoder 会话之前钉住调用线程（ORT 工作线程继承亲和），
+    // 建完即恢复；Self 档/Encoder 档之后再钉一次调用线程，让 fbank/decoder/joiner
+    // （都跑在调用线程上）落在大核。详见 device.rs 模块注释。
     let pin_plan = match &args.pin {
         None => xasr_core::device::PinPlan::None,
         Some(spec) => {
@@ -536,6 +730,10 @@ fn main() -> Result<()> {
     if !args.quiet {
         println!("models      {}", args.models.display());
         println!("ep          {}", args.ep);
+        match &ort_path {
+            Some(p) => println!("ort         {}", p.display()),
+            None => println!("ort         system loader"),
+        }
         if let Some(p) = &args.ctx {
             println!(
                 "ctx         {} (lam={} topk={})",
