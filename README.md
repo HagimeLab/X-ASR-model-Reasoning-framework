@@ -253,6 +253,7 @@ let segs = sess.build_track_cb(&pcm, 18, |done, total| true)?;
 - 60 s 英文：基础 7.0 / 7.0 s，combo 6.0 / 6.9 s，−8~14%
 - 文本：两包逐字相同，中文输出与桌面端一致
 - `track`（App 同路径）：4/4 跑到 60.44 s，尾句完整（“…我们下期再见”），旧库只到 57.6 s；耗时受热影响在 9~18 s 间漂，不作性能口径
+- App 内（新 `libxasr_jni.so` + debug 包，`asrBenchTrack` 同一段 60.9 s 中文）：`segs=10`，尾段 `[57.8-60.44] …天的节目我们下期再见`，热态 rtf 0.28
 - ARM 上的收益小于 x86 的 23%（1920 同构包历史为 8~10%），与 NEON 没有 AVX2 那套 exp/log 向量化相符
 
 - 时间几乎全花在 encoder；`decode` 的 greedy 段只有 50~60 ms。

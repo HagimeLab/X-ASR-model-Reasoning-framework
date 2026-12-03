@@ -42,4 +42,5 @@
 - 设备：x86 12 核（6 线程）已测；M600 Pro 2026-12-03 复测：decode 6.4 s vs 7.6 s（−16%，充电中/34 °C，绝对值偏慢），track 尾句完整
 - 尾部修正（同日）：`build_track_cb` 由「补到 chunk 边界」改为「边界 + 1 个 chunk」，
   修复 60.92 s 中文音频末尾丢 3.3 s 的问题；新增单测 `tail_pad_always_keeps_one_chunk_context`。
-  **App 需重出 `libxasr_jni.so` 才生效**
+  App 侧已重出 `libxasr_jni.so`（1,683,648 B）并在 M600 Pro 的 debug 包验证：末段 `[57.8-60.44]`；
+  **正式 APK 未发版**，老用户仍跑旧库
