@@ -16,7 +16,7 @@ pwsh scripts/fetch_model.ps1        # Windows
 
 | 资产 | 用途 |
 |---|---|
-| `xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip` | 四个模型文件 + `model_info.txt`（根目录平铺），128,876,791 B |
+| `xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip` | 四个模型文件 + `model_info.txt`（根目录平铺），128,877,185 B |
 | `SHA256SUMS.txt` | 逐文件哈希；`fetch_model` 解压后会拿它再核一遍 |
 | `model_info.txt` | 融合口径、图规模与实测差异，口径同本文件 |
 
@@ -37,8 +37,8 @@ unzip xasr.zip -d models/xasr-3840ms-int8-combo
 |---|---|
 | 目录 | `models/xasr-3840ms-int8-combo/` |
 | 来源 | Release `model-xasr-zh-en-chunk3840ms-int8-combo` 的 zip |
-| 压缩包 | `xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip`，128,876,791 B |
-| zip SHA256 | `c0da9e444de7eda7c4b83a0cc6a481b99660b029b282812988f804145fa2a1fd` |
+| 压缩包 | `xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip`，128,877,185 B |
+| zip SHA256 | `32557e76cb6fb62783d3217c941749f9361de8f3c479be2cd5fb0609e4847a6e` |
 | 模型 | streaming zipformer2（`model_type=zipformer2`），T=397，`decode_chunk_len=384` |
 | 精度 | 与基础包同一份权重：MatMul 动态 int8（331×`MatMulInteger` + 308×`DynamicQuantizeLinear`，95 个 MatMul 留 fp32；82 个 Conv 全 fp32） |
 | 图规模 | 6,259 → **5,604** 节点；4 个 conv 簇 → `SwooshPre/Post`，57 个 FFN 簇 → `SwooshLFull`，共 65 个 `com.xasr` 节点 |

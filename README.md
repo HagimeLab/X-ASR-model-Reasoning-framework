@@ -45,7 +45,7 @@ pwsh scripts/fetch_model.ps1          # Windows
 ./scripts/fetch_model.sh              # macOS / Linux
 ```
 
-脚本会下载 Release 里的 zip，校验大小（128,876,791 B）与 SHA256，解压成
+脚本会下载 Release 里的 zip，校验大小（128,877,185 B）与 SHA256，解压成
 `models/xasr-3840ms-int8-combo/{encoder,decoder,joiner}.onnx + tokens.txt`，
 再把 Release 附带的 `SHA256SUMS.txt` 取回来逐文件复核。校验不通过不会写盘；已有模型时直接跳过。
 
@@ -53,7 +53,7 @@ pwsh scripts/fetch_model.ps1          # Windows
 
 | 资产 | 内容 |
 |---|---|
-| `xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip` | 四个模型文件 + model_info，128,876,791 B |
+| `xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip` | 四个模型文件 + model_info，128,877,185 B |
 | `SHA256SUMS.txt` | 逐文件哈希，`fetch_model` 用它做二次校验 |
 | `model_info.txt` | 融合口径、规模与实测差异，与 [`docs/MODELS.md`](./docs/MODELS.md) 一致 |
 

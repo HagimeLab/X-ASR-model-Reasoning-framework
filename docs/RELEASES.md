@@ -21,7 +21,7 @@
 
 | 版本 | 状态 | 说明 |
 |---|---|---|
-| 3840 int8 **combo**（`models/xasr-3840ms-int8-combo`） | **生产包（Release 资产）** | zip 128,876,791 B / `c0da9e44…`；encoder 155,781,881 B / `5c186111…`；Swoosh ×65（`com.xasr`），需 `swoosh` feature；桌面 encode 相对基础包 −21~23% |
+| 3840 int8 **combo**（`models/xasr-3840ms-int8-combo`） | **生产包（Release 资产）** | zip 128,877,185 B / `32557e76…`；encoder 155,781,881 B / `5c186111…`；Swoosh ×65（`com.xasr`），需 `swoosh` feature；桌面 encode 相对基础包 −21~23% |
 | 3840 int8mix（`models/xasr-3840ms-int8`） | 基础包（保留，Release 资产） | zip 169,811,057 B / `0f7c9c45…`；encoder 155,861,262 B；无自定义算子，ORT 1.27 直接加载 |
 | base（`models_1920_int8/sim`） | 历史包 | encoder 154,636,721 B，无自定义算子 |
 | combo 1920（`models_1920_int8_swoosh_combo/sim`） | 历史实验包 | encoder 154,557,340 B，Swoosh ×65；同构方案在 3840 上重做 |
@@ -33,7 +33,7 @@
 
 - 模型包：`models/xasr-3840ms-int8-combo`（65 个 `com.xasr` 节点，图 6,259 → 5,604）
 - encoder sha256：`5c1861111093194ee44a015d2a9821e1e1091aef062b3407b99bf78d99134736`
-- 整包 sha256 / 大小：`c0da9e444de7eda7c4b83a0cc6a481b99660b029b282812988f804145fa2a1fd` / 128,876,791 B
+- 整包 sha256 / 大小：`32557e76cb6fb62783d3217c941749f9361de8f3c479be2cd5fb0609e4847a6e` / 128,877,185 B
 - Release：`model-xasr-zh-en-chunk3840ms-int8-combo`（zip + `SHA256SUMS.txt` + `model_info.txt`）
 - 内核：`swoosh.rs` 新增 x86 AVX2 exp/log（`vexp8`/`vlog8`），桌面 encode 相对基础包 −23%（绝对值随机器状态波动）
 - App：`AsrModels.MODEL_URL/size/sha256/zip` 已指向新包；**Gitee `v1.1.8-models` 分卷待重传**（新包 129 MB 按 20 MB 切 7 卷）
@@ -44,3 +44,7 @@
   修复 60.92 s 中文音频末尾丢 3.3 s 的问题；新增单测 `tail_pad_always_keeps_one_chunk_context`。
   App 侧已重出 `libxasr_jni.so`（1,683,648 B）并在 M600 Pro 的 debug 包验证：末段 `[57.8-60.44]`；
   **正式 APK 未发版**，老用户仍跑旧库
+- 重打包（同日）：权重与图未动，只把 zip 内 `model_info.txt` 从“待真机复测 / 663~687 ms”
+  改成相对值与真机复测口径，并补“配套框架：track 补尾需边界 + 1 chunk”。
+  新 zip 128,877,185 B / `32557e76…`，`model_info.txt` 2,134 B / `19132670…`；
+  Release 资产、`SHA256SUMS.txt`、`fetch_model` 默认值、App `MODELS` size/sha 同步替换

@@ -11,8 +11,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${ROOT}/models/xasr-3840ms-int8-combo"
 URL="https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/model-xasr-zh-en-chunk3840ms-int8-combo/xasr-zh-en-zipformer2-chunk3840ms-int8-combo-onnxsim.zip"
-SHA="c0da9e444de7eda7c4b83a0cc6a481b99660b029b282812988f804145fa2a1fd"
-SIZE=128876791
+SHA="32557e76cb6fb62783d3217c941749f9361de8f3c479be2cd5fb0609e4847a6e"
+SIZE=128877185
 FORCE=0
 
 while [ $# -gt 0 ]; do
