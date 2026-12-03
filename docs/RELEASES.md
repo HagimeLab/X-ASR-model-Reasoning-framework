@@ -39,7 +39,7 @@
 - App：`AsrModels.MODEL_URL/size/sha256/zip` 已指向新包；**Gitee `v1.1.8-models` 分卷待重传**（新包 129 MB 按 20 MB 切 7 卷）
 - 回滚：`MODEL_URL` 改回 `model-xasr-zh-en-chunk3840ms-int8mix/…int8mix-onnxsim.zip`，`MODELS` 的 size/sha 改回 169,811,057 B / `0f7c9c45…`
 - 验收：L1 自洽（同包同线程逐位）；与基础包互比 token 321/321 相同、文本相同、时间戳 21/321 差 1 帧
-- 设备：x86 12 核（6 线程）已测；M600 Pro 待复测
+- 设备：x86 12 核（6 线程）已测；M600 Pro 2026-12-03 复测：decode 6.4 s vs 7.6 s（−16%，充电中/34 °C，绝对值偏慢），track 尾句完整
 - 尾部修正（同日）：`build_track_cb` 由「补到 chunk 边界」改为「边界 + 1 个 chunk」，
   修复 60.92 s 中文音频末尾丢 3.3 s 的问题；新增单测 `tail_pad_always_keeps_one_chunk_context`。
   **App 需重出 `libxasr_jni.so` 才生效**
