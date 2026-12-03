@@ -50,3 +50,6 @@ __pycache__/
 # 生产模型权重不进 git，由 GitHub Release 资产分发（App 的 MODEL_URL 指向它）
 /models/
 
+
+# 本地打包产物（.so / zip 由 build_android 生成，不入库）
+/dist/

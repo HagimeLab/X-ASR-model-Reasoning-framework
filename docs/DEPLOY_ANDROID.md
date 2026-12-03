@@ -1,0 +1,223 @@
+# 部署到 Android App
+
+本框架的端侧形态就是一个 `.so`（`libxasr_jni.so`，Rust）+ 一份 ONNX 模型 + 一个 Java 桥。
+下面是从零接入一个 Android 工程的完整步骤，全部命令都在这台机器上验证过。
+
+> 参考实现：`GIme` 的 `AsrEngine` / `TrackBuilder` / `TrackPost` 三件套（把 Rust 结果拼成字幕轨）。
+> 本文只讲“怎么把框架跑起来”，字幕排版逻辑按你们自己的产品改。
+
+---
+
+## 0. 前置条件
+
+| 依赖 | 版本 | 说明 |
+|---|---|---|
+| Rust | 1.80+ | `rustup target add aarch64-linux-android` |
+| NDK | r28c（r26 也可） | 编译 `.so`；仓库 `.cargo/config.toml` 里写死了 `D:/android-ndk-r28c`，换路径见 §1 |
+| ONNX Runtime | **1.27.x（arm64-v8a）** | 运行时动态加载，框架不静态链接；ort crate 用的是 api-27 |
+| 模型包 | Release 里的 zip | `models/xasr-3840ms-int8`，170 MB，**不要打进 APK** |
+
+---
+
+## 1. 编译 `libxasr_jni.so`
+
+```powershell
+# Windows
+pwsh scripts/build_android.ps1 -Out app/src/main/jniLibs/arm64-v8a
+
+# macOS / Linux
+NDK=/path/to/android-ndk-r28c ./scripts/build_android.sh -o app/src/main/jniLibs/arm64-v8a
+```
+
+脚本做的事：设 `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` → `cargo build --release -p xasr-jni --target aarch64-linux-android`
+→ 把 `C:/xasr-target/aarch64-linux-android/release/libxasr_jni.so` 拷到指定目录。
+
+手动等价命令：
+
+```bash
+export ANDROID_NDK_HOME=/path/to/android-ndk-r28c
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang
+cargo build --release -p xasr-jni --target aarch64-linux-android
+```
+
+产物约 1.6 MB（LTO + strip 后，2026-12-03 实测 1,683,472 B）。**只支持 arm64-v8a**：框架用到 NEON 与 64 位地址，v7a 未验证。
+
+> Windows 的 NDK 包里 `aarch64-linux-android30-clang` 是没有扩展名的 sh 脚本，cargo 直接 exec 会报
+> `os error 193`（不是有效的 Win32 应用程序）。所以脚本统一用 `clang.exe`，目标三元组靠仓库
+> `.cargo/config.toml` 里的 `-Clink-arg=--target=aarch64-linux-android30` 传；自己写命令时也照这个来。
+
+---
+
+## 2. 放进工程
+
+```
+app/src/main/jniLibs/arm64-v8a/
+├── libxasr_jni.so          # 第 1 步产物
+├── libonnxruntime.so       # ORT 1.27.x 官方 Android 包里的 arm64-v8a 版本
+└── (可选) libc++_shared.so # 视你的 NDK/ORT 组合而定
+```
+
+`build.gradle` 里确认 ABI 与解压策略：
+
+```gradle
+android {
+    defaultConfig {
+        ndk { abiFilters "arm64-v8a" }
+    }
+    packagingOptions {
+        jniLibs { useLegacyPackaging = true }   // extractNativeLibs=true
+    }
+}
+```
+
+`useLegacyPackaging = true` 会更省事：`.so` 被解压到 `nativeLibraryDir`，`initOrt()` 直接拿绝对路径即可；
+设为 false 时框架也会退回按库名加载（`libonnxruntime.so`），但个别 ROM 上动态加载器解析不到，建议 true。
+
+---
+
+## 3. 放模型
+
+模型 170 MB，别打进 APK（Google Play 单 APK 上限、以及首次安装体积）。推荐首次启动下载：
+
+```
+<app files>/asr/xasr/encoder.onnx    155.9 MB
+<app files>/asr/xasr/decoder.onnx     11.3 MB
+<app files>/asr/xasr/joiner.onnx       2.6 MB
+<app files>/asr/xasr/tokens.txt       58.8 KB
+```
+
+```bash
+curl -L -o xasr.zip https://github.com/HagimeLab/X-ASR-model-Reasoning-framework/releases/download/\
+model-xasr-zh-en-chunk3840ms-int8mix/xasr-zh-en-zipformer2-chunk3840ms-int8mix-onnxsim.zip
+# zip 内 4 个文件在根目录，解压到 files/asr/xasr/
+```
+
+下发时务必校验（防半包）：
+
+```
+size   169,811,057 B
+sha256 0f7c9c45e5aeb2081718ca650b0cd1f6feae7144c349a829ecdebdb1d73edc33
+```
+
+> 模型目录可以随便放，`create()` 收的是绝对路径。文件名必须精确（加载器按名字找）。
+
+---
+
+## 4. 接入代码
+
+### 4.1 拷 Java 桥
+
+`android/XasrNative.java` 是这份 `.so` 的完整绑定，直接拷进工程。
+
+**注意包名耦合**：原生符号是按 `com.fan.shuatiku.XasrNative` 编出来的（`Java_com_fan_shuatiku_XasrNative_create`，共 10 个导出）。
+要么把类放在这个包下，要么用脚本改成你自己的：
+
+```powershell
+pwsh scripts/rename_jni_package.ps1 -Package com.your.app
+# 改 Rust 里的 10 个符号前缀 + Java 的 package 行，然后重新编译 .so
+```
+
+### 4.2 加载 + 建会话
+
+```java
+String err = XasrNative.ensureLoaded(ctx);      // 加载 libxasr_jni.so + initOrt
+if (err != null) throw new IllegalStateException(err);
+
+long h = XasrNative.create(
+        modelDir.getAbsolutePath(),             // files/asr/xasr
+        ortSoAbsolutePath,                      // nativeLibraryDir/libonnxruntime.so
+        0,                                      // threads: 0 = 自适应（核数/2，3~6）
+        8,                                      // joiner 批：8 是实测最优
+        true);                                  // spin: true（端侧降延迟）
+if (h == 0) throw new IllegalStateException("create failed");   // 失败原因看 logcat "xasr-jni"
+```
+
+`create()` 会读模型、建三个 ORT 会话，**耗时 3.2 s 左右**（155 MB encoder）。
+生产上必须复用句柄：长视频按 10 分钟切段，同一 handle 连跑，`buildTrack` 每次开头会 `reset()`。
+
+大核亲和默认开；要关（省电/避免和别的重负载抢核）必须在 `create()` **之前**调：
+
+```java
+XasrNative.setPinAffinity(false);   // 返回上一状态
+```
+
+### 4.3 一次整段字幕
+
+```java
+// pcm: 16 kHz / 单声道 / float[-1,1]，至少 1 秒
+String json = XasrNative.buildTrackCb(h, pcm, 18, (done, total) -> {
+    progressBar.setProgress(done * 100 / total);
+    return !canceled;          // 返回 false = 立即中止（取消按钮）
+});
+
+// [{"s":0.3,"e":5.1,"t":"..."}, ...]
+```
+
+- `maxChars=18` 是“满 N 字强制切句”的阈值，和实时链路一致；想更细的条，客户端再按标点二次切。
+- 尾巴不足一个 chunk 时框架会**自动补静音**（2026-12-03 起），不需要自己 `--tail-pad` 那种手工处理。
+- 返回的 JSON 时间是**字符级插值前的整段**，要上屏建议按“碎片 → 整句 → 按宽度分行”再排一次（见 GIme 的 `TrackPost`）。
+
+### 4.4 流式（实时字幕）
+
+```java
+XasrNative.reset(h);
+String text = XasrNative.feed(h, pcmChunk);   // 每次 ~0.13 s，返回当前整句文本
+XasrNative.cut(h);                            // 断句：保留状态，当前句下次从头显示
+String tail = XasrNative.finish(h);           // 收尾，吐出最后一句
+```
+
+---
+
+## 5. 参数与预期性能
+
+M600 Pro（12 核：A55×6 + A75×6，Android 11）上，60 s 中文口播：
+
+| 配置 | load | 单段识别 | rtf |
+|---|---:|---:|---:|
+| 3840ms chunk + int8（当前模型） | 3.2 s | **7.2~7.4 s** | **0.12** |
+| 1920ms chunk + int8（上一版） | 3.2 s | 8.3 s | 0.14 |
+
+内存：会话常驻约 **275 MB**（encoder 155 MB + 三会话工作区）；建议 `android:largeHeap` 不必须，但 512 MB 以下低端机要评估。
+
+调参建议：
+
+| 参数 | 建议 | 说明 |
+|---|---|---|
+| `threads` | `0`（自适应） | 规则：在线核/2，上限 6、下限 3；12 核机落 6、8 核机落 4 |
+| `batch` | `8` | joiner 批；改成 1 会慢，32 无收益 |
+| `spin` | `true` | 低端机烫手可关，省电但延迟升 |
+| 大核亲和 | 默认开 | 建 encoder 会话时把 ORT 工作线程钉到大核；App cpuset 只有 cpu0-7 时自动退化为“只钉自己” |
+
+---
+
+## 6. 常见问题
+
+**`System.loadLibrary("xasr_jni")` 抛 UnsatisfiedLinkError**
+ABI 没打进去或只打了 v7a。确认 `abiFilters "arm64-v8a"`、`jniLibs/arm64-v8a/libxasr_jni.so` 存在。
+
+**`java.lang.UnsatisfiedLinkError: No implementation found for ... XasrNative.create`**
+包名/类名对不上原生符号。用 `scripts/rename_jni_package.ps1` 统一改，或把类放回 `com.fan.shuatiku`。
+
+**`initOrt` 返回 `ERR ...`**
+`libonnxruntime.so` 路径不对或版本低于 1.27。框架用 `load-dynamic` 加载，必须是 1.27+ 的 Android 包，
+且与 `.so` 同 ABI。若 App 里另有 ORT AAR，注意别装了两份同名 `.so`。
+
+**`create()` 返回 0**
+看 logcat tag `xasr-jni`：常见是模型文件缺失/文件名不对，或 encoder metadata 里没有 `T`/`decode_chunk_len`
+（说明拿到的不是本框架导出的包）。
+
+**首次识别很慢（>10 s / 60 s）**
+多半是模型没跑 onnxsim（节点 1.2 万 vs 6 千，加载和推理都会退化）。用 Release 里那份，别自己重导后跳过 onnxsim。
+
+**尾句丢失**
+2026-12-03 之前的版本才会；更新 `libxasr_jni.so` 即可（`build_track_cb` 现在按 `decode_chunk_len` 自动补尾）。
+
+---
+
+## 7. 最小可跑清单
+
+1. `pwsh scripts/build_android.ps1 -Out <jniLibs>/arm64-v8a`
+2. 拷 ORT 1.27 `libonnxruntime.so` 同目录
+3. 拷 `android/XasrNative.java`（包名对齐）
+4. 首次启动下载模型 zip → 解压到 `files/asr/xasr/`，校验 sha256
+5. `ensureLoaded` → `create(线程0, 批8, spin=true)` → `buildTrackCb(pcm, 18, cb)`
