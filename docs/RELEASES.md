@@ -28,3 +28,15 @@
 | combo_ly | 不发布 | 输出等价，收益在噪声内 |
 
 > 发版前必须完成 `docs/ROADMAP.md` 的 P0 清单；未更新清单 size/sha 就替换公网包，会导致老用户重下校验失败。
+
+## 2026-12-03 · 3840 combo 转正
+
+- 模型包：`models/xasr-3840ms-int8-combo`（65 个 `com.xasr` 节点，图 6,259 → 5,604）
+- encoder sha256：`5c1861111093194ee44a015d2a9821e1e1091aef062b3407b99bf78d99134736`
+- 整包 sha256 / 大小：`c0da9e444de7eda7c4b83a0cc6a481b99660b029b282812988f804145fa2a1fd` / 128,876,791 B
+- Release：`model-xasr-zh-en-chunk3840ms-int8-combo`（zip + `SHA256SUMS.txt` + `model_info.txt`）
+- 内核：`swoosh.rs` 新增 x86 AVX2 exp/log（`vexp8`/`vlog8`），桌面 encode 852~884 ms → 663~687 ms
+- App：`AsrModels.MODEL_URL/size/sha256/zip` 已指向新包；**Gitee `v1.1.8-models` 分卷待重传**（新包 129 MB 按 20 MB 切 7 卷）
+- 回滚：`MODEL_URL` 改回 `model-xasr-zh-en-chunk3840ms-int8mix/…int8mix-onnxsim.zip`，`MODELS` 的 size/sha 改回 169,811,057 B / `0f7c9c45…`
+- 验收：L1 自洽（同包同线程逐位）；与基础包互比 token 321/321 相同、文本相同、时间戳 21/321 差 1 帧
+- 设备：x86 12 核（6 线程）已测；M600 Pro 待复测
