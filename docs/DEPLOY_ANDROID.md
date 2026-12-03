@@ -123,6 +123,8 @@ pwsh scripts/build_android.ps1 -Out app/src/main/jniLibs/arm64-v8a
 ```
 
 接别人的工程时只改这两个变量 + Java 文件的 `package`/类名，不需要动 Rust 源码。
+`build.rs` 里已经写了 `cargo:rerun-if-env-changed=XASR_JNI_PACKAGE/XASR_JNI_CLASS`，
+所以同一工作区里改完变量直接 `cargo build` 就会重跑构建脚本、重新生成符号，不用 `cargo clean`。
 历史上那个 `scripts/rename_jni_package.ps1` 现在只是个辅助：帮你改 `android/XasrNative.java`
 的包名，并提示构建要用的变量。
 

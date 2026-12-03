@@ -193,6 +193,9 @@ $env:XASR_JNI_CLASS   = "XasrNative"
 pwsh scripts/build_android.ps1 -Out app/src/main/jniLibs/arm64-v8a
 ```
 
+改完变量直接重编就行：`build.rs` 已声明 `rerun-if-env-changed`，Cargo 会自动重跑并重新生成
+`jni_exports.rs`，同一个 target 目录下切换包名也不需要用 `cargo clean`。
+
 3. 把 `android/XasrNative.java` 拷进工程，改 `package` / 类名与上面两个变量一致；
    ORT 的 `libonnxruntime.so` 放同目录。
 4. 模型约 129 MB（压缩包），不要打进 APK：首次启动下载 zip → 解压到 `files/asr/xasr/` → 校验 SHA256。
@@ -276,10 +279,14 @@ let segs = sess.build_track_cb(&pcm, 18, |done, total| true)?;
 **2026-12-04 第二台真机**（HUAWEI Mate 30 Pro / LIO-AN00，Android 12，Kirin 990；
 8 核 = 4×A55 1.95 GHz + 2×A76 2.36 + 2×A76 2.86；电池 100%、30~31 °C，未热降频）：
 
-- 线程扫描（combo，60.9 s 中文 `decode`）：1T 3.78 s / 2T 2.34 / 3T 1.98 / **4T 1.74** / 6T 2.00 / 8T 2.55，
+| 配置 | `decode` encode（4T，60.9 s 中文） |
+|---|---:|
+| combo | 1.73~1.78 s（中位 **1.75 s**） |
+| 3840 ms int8 基础包 | 1.93~2.12 s（中位 **1.97 s**） |
+
+- 交错 4 轮，**−11%**；60 s 英文 1.74 vs 1.95 s，同为 −11%
+- 线程扫描（combo）：1T 3.78 s / 2T 2.34 / 3T 1.98 / **4T 1.74** / 6T 2.00 / 8T 2.55，
   `--threads auto` 落 4 正好是最优点
-- 4T 交错 A/B：combo 1.73~1.78 s（中位 **1.75 s**），基础包 1.93~2.12 s（中位 **1.97 s**），**−11%**；
-  60 s 英文 1.74 vs 1.95 s，同为 −11%
 - 文本两包 md5 相同、分句边界一致；`track` 尾段 `[53.84-60.44] …感谢收听今天的节目我们下期再见` 完整
 - App 内（debug 1.1.9 + 新 `libxasr_jni.so`，`asrBenchTrack`）：`segs=10`、`ms=3455`（含约 1.1 s 建会话），
   rtf 0.057，尾段 `[57.8-60.44]` 完整
