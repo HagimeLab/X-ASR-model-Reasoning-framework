@@ -154,14 +154,16 @@ impl StreamSession {
         max_chars: usize,
         mut cb: F,
     ) -> Result<Vec<(f32, f32, String)>> {
-        /* 尾块补静音：encoder 每步要凑满 decode_chunk_len 帧才推进，不足一个 chunk
-        的尾巴会被直接吞掉。3840ms chunk 的模型实测丢 2.47s（最后一句只剩到 57.48s），
-        补到 chunk 边界即可说全；CLI 的 --tail-pad 只是在此之上额外加余量。 */
+        /* 尾块补静音：encoder 每步要凑满 decode_chunk_len 帧才推进，且最后一批帧还要
+        吃到「下一个 chunk」的右上下文，只补到 chunk 边界不够——3840ms chunk 实测
+        边界后仍丢 3.3s（60.92s 音频只剩到 57.6s）。这里统一补「边界 + 1 个 chunk」，
+        CLI 的 --tail-pad 只是在此之上额外加余量。 */
         let chunk_samples = self.encoder.chunk_frames() * 640; // 1 帧 40ms = 640 样本
+                                                               // 进度回调按用户给的原始长度报，补出来的静音不算进度
+        let total_samples = pcm.len();
         let padded: Vec<f32>;
-        let pcm: &[f32] = if chunk_samples > 0 && !pcm.is_empty() && pcm.len() % chunk_samples != 0
-        {
-            let pad = chunk_samples - pcm.len() % chunk_samples;
+        let pcm: &[f32] = if chunk_samples > 0 && !pcm.is_empty() {
+            let pad = tail_pad_samples(pcm.len(), chunk_samples);
             padded = [pcm, &vec![0.0f32; pad][..]].concat();
             &padded
         } else {
@@ -203,12 +205,12 @@ impl StreamSession {
             }
             if pos - last_cb >= 32000 {
                 last_cb = pos;
-                if !cb(pos, pcm.len()) {
+                if !cb(pos.min(total_samples), total_samples) {
                     return Err(anyhow::Error::new(TrackCanceled));
                 }
             }
         }
-        if !cb(pcm.len(), pcm.len()) {
+        if !cb(total_samples, total_samples) {
             return Err(anyhow::Error::new(TrackCanceled));
         }
         Ok(out)
@@ -324,5 +326,33 @@ impl StreamSession {
             self.enc_base_frame += keep_from / dim;
         }
         Ok(())
+    }
+}
+
+/// 整轨尾部要补多少静音样本：先补到 `chunk` 边界，再多补一个 chunk 作右上下文。
+/// 只补到边界时，最后一个 chunk 的帧还等不到下一批输入，尾句会被吞。
+fn tail_pad_samples(len: usize, chunk: usize) -> usize {
+    if chunk == 0 || len == 0 {
+        return 0;
+    }
+    let rem = len % chunk;
+    let to_boundary = if rem == 0 { 0 } else { chunk - rem };
+    to_boundary + chunk
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tail_pad_samples;
+
+    #[test]
+    fn tail_pad_always_keeps_one_chunk_context() {
+        // 正好落在边界：也要补一个 chunk 的右上下文
+        assert_eq!(tail_pad_samples(61440, 61440), 61440);
+        // 差 800 样本到边界：800 + 61440
+        assert_eq!(tail_pad_samples(60640, 61440), 61440 + 800);
+        // 空音频不补
+        assert_eq!(tail_pad_samples(0, 61440), 0);
+        // chunk 未知（metadata 缺失）不补
+        assert_eq!(tail_pad_samples(12345, 0), 0);
     }
 }

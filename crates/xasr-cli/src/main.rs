@@ -77,8 +77,8 @@ xasr-cli — X-ASR（Zipformer-Transducer）端侧离线语音识别 / 字幕
   --quiet               不打印统计，只写结果文件
 
 调优 / 诊断:
-  --tail-pad <sec>      额外补尾静音。track 已按模型 decode_chunk_len 自动对齐，
-                        正常不需要；decode 遇尾句被吞再加 2.1
+  --tail-pad <sec>      额外补尾静音。track 已按 decode_chunk_len 补到边界再加
+                        一个 chunk，正常不需要；decode 遇尾句被吞再加 2.1
   --limit-seconds <s>   只处理前 N 秒
   --chunk-ms <ms>       stream 的喂片长度，默认 130
   --ctx <file> --lam <x> --topk <k>   上下文 n-gram 联合解码（默认关闭）
