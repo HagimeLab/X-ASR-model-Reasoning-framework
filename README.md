@@ -326,6 +326,11 @@ let segs = sess.build_track_cb(&pcm, 18, |done, total| true)?;
 单条音频逐位通过不算精度证明；墙钟不足以判 <5% 的差异，只认节点级 profile。
 口径、报告 JSON 格式见 [`docs/ACCEPTANCE.md`](./docs/ACCEPTANCE.md)。
 
+CI（[`.github/workflows/ci.yml`](./.github/workflows/ci.yml)）在 `ubuntu-latest` 上复刻 L0 的
+fmt / clippy / test / check，并额外跑一次
+`cargo check -p xasr-jni --target aarch64-linux-android`——只做类型检查、不需要 NDK 链接器，
+用来守住 `#[cfg(target_os = "android")]` 分支不被改坏。徽章见页首。
+
 ---
 
 ## 八、常见问题

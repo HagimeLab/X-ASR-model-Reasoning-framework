@@ -18,12 +18,13 @@ jobs:
     name: fmt / clippy / test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: aarch64-linux-android
 
       - name: Cache cargo registry / target
         uses: Swatinem/rust-cache@v2
@@ -41,3 +42,7 @@ jobs:
 
       - name: Check (lib / bins / tests)
         run: cargo check --workspace --lib --bins --tests
+
+      # 只做类型检查，不链接：无需 NDK 链接器，用于看守 #[cfg(target_os = "android")] 分支
+      - name: Check Android JNI (aarch64)
+        run: cargo check -p xasr-jni --target aarch64-linux-android

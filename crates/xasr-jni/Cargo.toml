@@ -3,6 +3,8 @@ name = "xasr-jni"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "X-ASR Android JNI 桥接层（导出符号由 XASR_JNI_PACKAGE / XASR_JNI_CLASS 生成）"
 
 [lib]
 name = "xasr_jni"

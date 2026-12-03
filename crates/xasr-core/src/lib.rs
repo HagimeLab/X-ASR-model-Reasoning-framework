@@ -1,7 +1,3 @@
-// fbank 的循环下标刻意与 kaldi 参考实现同构（逐位对齐优先于写法）：
-// 改成迭代器会改变浮点累加顺序。接口参数多也保持与参考函数签名一致。
-#![allow(clippy::needless_range_loop, clippy::too_many_arguments)]
-
 pub mod ctx;
 pub mod device;
 pub mod encoder;

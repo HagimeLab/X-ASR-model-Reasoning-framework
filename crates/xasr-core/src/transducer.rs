@@ -276,6 +276,9 @@ impl Transducer {
     ///
     /// 联合打分在 softmax 之前并入：score(k) = log P_am(k) + lam * (log P_ctx(k|hist) - base)
     /// 逐帧改变 argmax，不是首遍识别后的文本重写。
+    // 参数是解码超参的扁平展开（enc/frames/enc_dim + ctx/lam/topk/blank_bonus），
+    // 拆成结构体会牵动 CLI 与 JNI 两侧调用方；此处局部豁免而非 crate 级放宽。
+    #[allow(clippy::too_many_arguments)]
     pub fn greedy(
         &mut self,
         enc: &[f32],

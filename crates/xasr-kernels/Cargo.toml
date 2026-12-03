@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "com.xasr 自定义算子集合：Swoosh 融合、布局链、元素级链、QGemm"
+repository.workspace = true
 
 [dependencies]
 ort = { workspace = true }

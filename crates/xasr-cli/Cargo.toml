@@ -3,6 +3,8 @@ name = "xasr-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "X-ASR 桌面 CLI：decode / stream / track 与设备诊断示例"
 
 [dependencies]
 xasr-core = { path = "../xasr-core" }

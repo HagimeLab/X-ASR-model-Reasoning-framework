@@ -152,6 +152,27 @@ if (h == 0) throw new IllegalStateException("create failed");   // 失败原因�
 XasrNative.setPinAffinity(false);   // 返回上一状态
 ```
 
+### 4.2.1 句柄的线程模型（务必遵守）
+
+`handle` 在 Rust 侧是 `Box::into_raw` 的裸指针，每个方法都直接 `&mut *handle`，**没有锁**：
+
+- 同一 handle 的任意两个调用**不能并发**（feed / finish / buildTrack / buildTrackCb / cut / reset / destroy），必须串行。
+- 典型形态：一条识别线程串行跑 `buildTrackCb`，UI 线程只读进度；**不要**识别中从别的线程 `destroy`，会 use-after-free。
+- 取消走 `ProgressCb` 返回 `false`（原生侧 `TrackCanceled` 安全收尾、返回 `"[]"`，handle 可继续用），不要用 destroy 当取消。
+- `destroy` 必须在该 handle 的所有调用返回之后、且只调一次；销毁后再用该 handle 是未定义行为。
+- 多个 handle 互不影响，可一 handle 一线程并行，但每个 handle 仍串行。
+- 回调是在调用线程的 JNI 栈内**同步**执行的：**回调里不能再调本类任何 handle 方法**（此时原生侧正持有 `&mut`）。
+- `ensureLoaded` 失败不会永久锁死（只有成功才置 `sLoaded`），补 `.so` / 修权限后可直接重试；
+  但 ORT 环境是进程级 `Once`，`.so` 已加载而 ORT 初始化失败时需要重启进程。最近一次失败原因见 `lastLoadError()`。
+
+不想手工配对 destroy 时用 `XasrNative.Session`（`AutoCloseable`）：
+
+```java
+try (XasrNative.Session s = XasrNative.Session.create(ctx, modelDir, 0, 8, true)) {
+    String json = s.buildTrackCb(pcm, 18, (done, total) -> !canceled);
+}
+```
+
 ### 4.3 一次整段字幕
 
 ```java

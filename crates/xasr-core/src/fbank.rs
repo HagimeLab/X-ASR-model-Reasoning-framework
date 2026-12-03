@@ -1,4 +1,7 @@
 //! Kaldi 风格 80 维 log-mel，逐位对齐 `xasr_joint_decode.py::KaldiFbank`。
+// 本模块的循环下标刻意与 kaldi 参考实现同构（逐位对齐优先于写法）：改成迭代器会改变
+// 浮点累加顺序，因此只在 fbank 模块范围内豁免 `needless_range_loop`，不影响其它模块。
+#![allow(clippy::needless_range_loop)]
 //! 参数：16k / 25ms 窗 / 10ms 移 / povey 窗 ^0.85 / 帧内预加重 0.97 / 去直流 /
 //! high_freq=-400 / snip_edges=false / 边界 reflect 填充。
 

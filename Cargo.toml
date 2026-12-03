@@ -6,8 +6,12 @@ members = ["crates/xasr-kernels", "crates/xasr-core", "crates/xasr-cli", "crates
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
+repository = "https://github.com/HagimeLab/xasr-onnx-rs"
+description = "On-device offline ASR & subtitle inference framework for X-ASR (Zipformer-Transducer) using Rust and ONNX Runtime"
 
 [workspace.dependencies]
+# ort 2.0 仍处于 RC（API 还在变），故精确锁定 =2.0.0-rc.15；
+# 待 2.0 正式版发布后再放宽为 "2.0"（升级需重跑 L1 逐位一致验收）。
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-27", "xnnpack", "nnapi"] }
 anyhow = "1.0"
 realfft = "3.5"

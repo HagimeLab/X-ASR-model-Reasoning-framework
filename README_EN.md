@@ -77,6 +77,10 @@ ONNX Runtime is loaded dynamically. `xasr-cli` looks for it via `ORT_DYLIB_PATH`
 executable (and `lib/`), the model directory, then system paths; `--ort <dir|lib>` overrides.
 Use ORT 1.27.x on the desktop and the arm64-v8a build on Android.
 
+CI runs `cargo fmt --check`, `clippy`, `cargo test` and `cargo check` on `ubuntu-latest`, plus a
+type-only `cargo check -p xasr-jni --target aarch64-linux-android` (no NDK linker needed) to keep
+the `#[cfg(target_os = "android")]` code paths compiling.
+
 ## Configuration (no machine-specific paths in the repo)
 
 | Variable | Purpose |

@@ -26,6 +26,9 @@
 //!
 //! 设计要点：
 //! - handle 是 `Box::into_raw` 的裸指针，Java 侧必须配对调用 destroy
+//! - handle **非线程安全**：每个方法都直接 `&mut *handle` 取独占引用，无锁；同一 handle 的
+//!   任意两个调用必须串行，destroy 必须在该 handle 的所有调用（含 ProgressCb 回调）返回之后
+//! - ProgressCb 在调用线程的 JNI 栈内同步回调，回调里不能重入本模块任何 handle 方法
 //! - feed 返回 String，避免每次回调整句拼接
 //! - ORT 用 load-dynamic，路径由 Java 传（GIme 的 applicationInfo.nativeLibraryDir）
 //! - 大核亲和（见 xasr_core::device 模块注释）：真机实测无收益，默认关，
