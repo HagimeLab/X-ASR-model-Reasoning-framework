@@ -46,3 +46,31 @@ jobs:
       # 只做类型检查，不链接：无需 NDK 链接器，用于看守 #[cfg(target_os = "android")] 分支
       - name: Check Android JNI (aarch64)
         run: cargo check -p xasr-jni --target aarch64-linux-android
+
+  # 上一 job 不加载 ORT，测不到算子域注册这条链路；这里单独下 ORT 再跑集成测试。
+  # 测试图只有 110 B，不含权重，失败时一眼能看出是「算子没注册」还是「图不合法」。
+  ort-integration:
+    name: custom op integration (with ONNX Runtime)
+    runs-on: ubuntu-latest
+    env:
+      ORT_VERSION: 1.27.0
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry / target
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ort-integration
+
+      - name: Fetch ONNX Runtime
+        run: |
+          curl -sSL -o ort.tgz \
+            "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz"
+          tar xf ort.tgz
+          echo "ORT_DYLIB_PATH=$PWD/onnxruntime-linux-x64-${ORT_VERSION}/lib/libonnxruntime.so" >> "$GITHUB_ENV"
+
+      - name: Custom op integration
+        run: cargo test -p xasr-core --test custom_ops
