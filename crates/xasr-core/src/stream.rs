@@ -161,14 +161,16 @@ impl StreamSession {
         let chunk_samples = self.encoder.chunk_frames() * 640; // 1 帧 40ms = 640 样本
                                                                // 进度回调按用户给的原始长度报，补出来的静音不算进度
         let total_samples = pcm.len();
-        let padded: Vec<f32>;
-        let pcm: &[f32] = if chunk_samples > 0 && !pcm.is_empty() {
-            let pad = tail_pad_samples(pcm.len(), chunk_samples);
-            padded = [pcm, &vec![0.0f32; pad][..]].concat();
-            &padded
+        // 尾部静音用「虚拟尾部」：只在最后一片跨入静音区时拼这一片（≤1 个 chunk），
+        // 不再把整段 PCM concat 复制一遍——1 小时音频那样会白占 230 MB，且长音频
+        // 场景下 RSS 会随时长线性上涨（实测 0.12 MB/s，其中一半是这份副本）。
+        let pad = if chunk_samples > 0 {
+            tail_pad_samples(pcm.len(), chunk_samples)
         } else {
-            pcm
+            0
         };
+        let pcm_len = pcm.len();
+        let total = pcm_len + pad;
 
         self.reset()?;
         let chunk = 2080usize; // 130ms
@@ -176,11 +178,21 @@ impl StreamSession {
         let mut pos = 0usize;
         let mut seg_start_token = 0usize;
         let mut last_cb = 0usize;
+        // 跨入静音区的最后一片临时缓冲，长度 ≤ chunk；不随音频时长增长。
+        let mut tail_buf: Vec<f32> = Vec::new();
 
-        while pos < pcm.len() {
-            let end = (pos + chunk).min(pcm.len());
+        while pos < total {
+            let end = (pos + chunk).min(total);
+            let slice: &[f32] = if end <= pcm_len {
+                &pcm[pos..end]
+            } else {
+                tail_buf.clear();
+                tail_buf.extend_from_slice(&pcm[pos.min(pcm_len)..pcm_len]);
+                tail_buf.resize(end - pos, 0.0);
+                &tail_buf
+            };
             // feed 已经返回当前整句文本，别再算一遍 current_text。
-            let text = self.feed(&pcm[pos..end])?;
+            let text = self.feed(slice)?;
             pos = end;
 
             // 端点切句发生在 feed/advance 内部：utt_start 前进说明上一句已结束。
@@ -192,7 +204,7 @@ impl StreamSession {
             }
 
             let chars = text.chars().filter(|c| !c.is_whitespace()).count();
-            let at_end = pos >= pcm.len();
+            let at_end = pos >= total;
             if !text.is_empty() && (chars >= max_chars || at_end) {
                 let toks = &self.state.tokens[seg_start_token..];
                 if let (Some(first), Some(last)) = (toks.first(), toks.last()) {
