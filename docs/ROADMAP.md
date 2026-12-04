@@ -100,13 +100,14 @@
 | 11-24 | 大核亲和判“无收益”，默认关 | 真机 A/B（track，8 对去 top2 取中位）：4T 0.130→0.131、2T 0.169→0.168（Encoder 全钉 A75）；B≈C 验证钉核生效；此前"taskset 3f 慢 44%"钉的是 A55 |
 | 11-24 | joiner 多线程只进 CLI 选项（`--join-threads`），App 维持 jt1 | track（App 路径）jt4 +10%（两池交替争核）、jt2 中性（5/7 对略优）；decode（离线整批）jt4 −44% 且全部逐位一致（72+ 轮 token md5 同） |
 | 11-24 | QGemm joiner 否决，手术脚本与 _qg 包保留作实验 | QGemm sdot 内核在 m=8 逐行处理比 MLAS 慢 ~2.6×（jt1 decode 2356 vs 779ms）；N%16 限制用权重/bias 补零到 5008 + Slice 绕过；pack cache 验证有效（每进程仅 1 次 miss） |
-| 12-04 | 手写 int8 GEMM 单点替换**维持判死**（真机补测） | Kirin 990 实测：xkernel 单线程 37.5~42.6 GMAC/s（A76 dotprod 理论峰值 ~91.5 的 46%）；同形状 ORT `MatMulInteger` 4 线程 62~92 GMAC/s，反超 1.4~2.2×；微内核仅 M≤8 领先 2~7×，而生产 GEMM 是 M=24/48。大 N 不受带宽限制：N 512→16384 只掉 8%（41.5→38.0），顺序读带宽 9.9 GB/s，roofline 平衡点 M≈4.2。详见 `experiments/microkernel/README.md` |
 | 11-24 | 自适应批（`--abatch`）与 env-pool（`--env-pool`）否决，保留开关 | abatch：jt1 仅 −3.1% decode（噪声内），jt4 +22%（更多调用×串行 pack）；env-pool：track +8%（自旋开/关同） |
 | 11-25 | in_proj 融合（QGemm 预打包）否决，不再投入 | qg_bench 真机：in_proj 级形状（96,768,2560 等 5 组）QGemm 内核 0.33~0.82× 全败；另发现 QGemm 非普遍 ulp0（这些形状 0.003~0.005% ULP 差异，"12/12 ulp0" 是形状限定的） |
 | 11-25 | 本会话全部改动（亲和/joiner/abatch/env-pool/开关）默认参数回归通过：改动前后 fbank、encoder、tokens、字幕 JSON 四层 16 轮 md5 逐位一致，速度差 <5% 噪声内（track 降温补测 5 对成对持平） | 新开关全部默认关；实验不改变生产行为 |
 | 11-26 | RenderGuard 两档停渲染落地 GIme（debug 真机 M600 Pro）：机制全验证（熄屏/后台/伪熄屏 web+timers pause/resume、触摸即退无白屏、任务完成自动撤页）；静止页三态 rtf 0.150~0.161 无差，滑动渲染态 0.190→伪熄屏 0.152。另发现既有 bug：SubsJobService EOS 哨兵 `new Object[]{EOS}` 长度 1 与消费端 `item.length==0` 判断错位，短尾段时哨兵入队触发 ClassCastException（P77 failed，断点保留）；P78~P82 测试中跑完为 ready | 停渲染收益只在 actively 渲染场景成立；EOS bug 待修（一行：哨兵判 `item[0]==EOS`） |
 | 11-26 | EOS 哨兵 bug 已修（消费端加 `item[0]==EOS` 判断）并真机回归：修复版构建下 P87（1811s、尾段 0.6s，原必崩短尾路径）完整跑完 ready，全程零 ClassCastException；P77 重试后 ready、断点消费。队列已恢复暂停原状 | 修复进 debug 包；release 未动 |
 | 12-03 | L0（3840 chunk）接入测试机复测：**track −7% 属实**（App 4T：8.38/8.43s → 7.66/7.79s，rtf 0.140→0.129）；原包 encoder 未跑 onnxsim（12,099 节点、加载 8.1s），简化后 6,259 节点、加载 3.3s，App 总耗时 11.9→11.0s（−7%）。**但现成 3840 包标点密度 0.3%（1920 为 6.3%），字幕 8 秒一句，不可上线** | 结论：chunk 方向成立，卡在模型侧；用 `fintuned_with_punctuation.pt` 按 T=397/384 重导 + onnxsim 后重跑 L2。数据见 `../experiments/docs/NOTE_3840_CHUNK_L0.md` |
+| 12-04 | 手写 int8 GEMM 单点替换**维持判死**（真机补测） | Kirin 990 实测：xkernel 单线程 37.5~42.6 GMAC/s（A76 dotprod 理论峰值 ~91.5 的 46%）；同形状 ORT `MatMulInteger` 4 线程 62~92 GMAC/s，反超 1.4~2.2×；微内核仅 M≤8 领先 2~7×，而生产 GEMM 是 M=24/48。大 N 不受带宽限制：N 512→16384 只掉 8%（41.5→38.0），顺序读带宽 9.9 GB/s，roofline 平衡点 M≈4.2。详见 `experiments/microkernel/README.md` |
+| 12-04 | 模型侧「缩参数换速度」**不成立**（14M 流式对照实测） | 同一 60.9 s 音频、x86 4 线程：sherpa-onnx 14M 中文 zipformer（1/10.5 参数）纯推理 1494 ms、RTF 0.0245，当前 combo 900 ms、RTF 0.0148——小模型慢 1.66×；字级相对差异 5.0%（4 处同音错字：测→策、写→血、戳→出、变→便；3 处漏词）。原因：流式 chunk 320 ms 跑了 192 次 decode，固定开销放大 60 倍，抵消参数优势；当前模型 GEMM 只占 ~16%，瓶颈不在参数量。结论：**缩模型必须保持 3840 ms chunk 口径才可比**；14M 档精度不够。相对差异非 CER（本机无标注集） |
 
 ---
 
