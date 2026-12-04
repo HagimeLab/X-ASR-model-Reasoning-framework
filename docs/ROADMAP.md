@@ -71,7 +71,7 @@
 | 动态布局链 106 条 | ~1~2% | 未做 | 符号形状引擎；成本高 |
 | 模型侧蒸馏 / 更小 encoder | 不确定，可能数倍 | 未做 | 训练管线；换模型必须重跑 L2 |
 | 更大 chunk 重导（T=397） | ~6~8% | **12-03 复测：track −7% 成立，但现成包标点密度 0.3% 不可用；需用带标点 ckpt 重导** | 见 `../experiments/docs/NOTE_3840_CHUNK_L0.md` |
-| 停用 QGemm / EwChain | 减二进制与维护面 | **已决：关闭** | 代码保留为实验，不进生产包 |
+| 停用 QGemm / EwChain | 减二进制与维护面 | **已决：关闭**（12-04 真机补测：单线程手写 GEMM 37.5~42.6 GMAC/s，同形状 ORT 4 线程 62~92，单点替换无增量） | 代码保留为实验，不进生产包 |
 | 静态 QDQ / fp16 / XNNPACK | — | **已决：否决** | 不再投入 |
 
 **线程口径（定档）**：
@@ -100,6 +100,7 @@
 | 11-24 | 大核亲和判“无收益”，默认关 | 真机 A/B（track，8 对去 top2 取中位）：4T 0.130→0.131、2T 0.169→0.168（Encoder 全钉 A75）；B≈C 验证钉核生效；此前"taskset 3f 慢 44%"钉的是 A55 |
 | 11-24 | joiner 多线程只进 CLI 选项（`--join-threads`），App 维持 jt1 | track（App 路径）jt4 +10%（两池交替争核）、jt2 中性（5/7 对略优）；decode（离线整批）jt4 −44% 且全部逐位一致（72+ 轮 token md5 同） |
 | 11-24 | QGemm joiner 否决，手术脚本与 _qg 包保留作实验 | QGemm sdot 内核在 m=8 逐行处理比 MLAS 慢 ~2.6×（jt1 decode 2356 vs 779ms）；N%16 限制用权重/bias 补零到 5008 + Slice 绕过；pack cache 验证有效（每进程仅 1 次 miss） |
+| 12-04 | 手写 int8 GEMM 单点替换**维持判死**（真机补测） | Kirin 990 实测：xkernel 单线程 37.5~42.6 GMAC/s（A76 dotprod 理论峰值 ~91.5 的 46%）；同形状 ORT `MatMulInteger` 4 线程 62~92 GMAC/s，反超 1.4~2.2×；微内核仅 M≤8 领先 2~7×，而生产 GEMM 是 M=24/48。大 N 不受带宽限制：N 512→16384 只掉 8%（41.5→38.0），顺序读带宽 9.9 GB/s，roofline 平衡点 M≈4.2。详见 `experiments/microkernel/README.md` |
 | 11-24 | 自适应批（`--abatch`）与 env-pool（`--env-pool`）否决，保留开关 | abatch：jt1 仅 −3.1% decode（噪声内），jt4 +22%（更多调用×串行 pack）；env-pool：track +8%（自旋开/关同） |
 | 11-25 | in_proj 融合（QGemm 预打包）否决，不再投入 | qg_bench 真机：in_proj 级形状（96,768,2560 等 5 组）QGemm 内核 0.33~0.82× 全败；另发现 QGemm 非普遍 ulp0（这些形状 0.003~0.005% ULP 差异，"12/12 ulp0" 是形状限定的） |
 | 11-25 | 本会话全部改动（亲和/joiner/abatch/env-pool/开关）默认参数回归通过：改动前后 fbank、encoder、tokens、字幕 JSON 四层 16 轮 md5 逐位一致，速度差 <5% 噪声内（track 降温补测 5 对成对持平） | 新开关全部默认关；实验不改变生产行为 |
