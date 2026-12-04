@@ -1,7 +1,8 @@
 //! Stateless transducer decoder + joiner + greedy search，对齐 `xasr_joint_decode.py`。
 
 use crate::encoder::oe;
-use anyhow::{bail, Context, Result};
+use crate::error;
+use anyhow::{Context, Result};
 use ort::session::Session;
 use ort::value::{TensorRef, ValueType};
 use std::collections::HashMap;
@@ -20,7 +21,10 @@ fn is_latin_piece(p: &str) -> bool {
 
 impl Tokens {
     pub fn load(path: &str) -> Result<Self> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("read {path}"))?;
+        // tokens.txt 是模型目录的必需文件：读不到说明部署不完整，
+        // 归 Model 让宿主去提示重新部署，而不是让用户「换个文件」。
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| error::model(format!("tokens 读不到 {path}: {e}")))?;
         let mut pairs: Vec<(usize, String)> = Vec::new();
         for line in text.lines() {
             if line.trim().is_empty() {
@@ -28,19 +32,21 @@ impl Tokens {
             }
             let (piece, idx) = line
                 .rsplit_once(' ')
-                .with_context(|| format!("tokens 行格式异常: {line:?}"))?;
+                .ok_or_else(|| error::model(format!("tokens 行格式异常: {line:?}")))?;
             pairs.push((idx.trim().parse()?, piece.to_string()));
         }
         pairs.sort_by_key(|(i, _)| *i);
         let mut pieces = Vec::with_capacity(pairs.len());
         for (i, (idx, piece)) in pairs.into_iter().enumerate() {
             if idx != i {
-                bail!("tokens.txt 的 id 不连续: 第 {i} 个是 {idx}");
+                return Err(error::model(format!(
+                    "tokens.txt 的 id 不连续: 第 {i} 个是 {idx}"
+                )));
             }
             pieces.push(piece);
         }
         if pieces.is_empty() {
-            bail!("tokens.txt 为空: {path}");
+            return Err(error::model(format!("tokens.txt 为空: {path}")));
         }
         let special = pieces
             .iter()
@@ -166,18 +172,18 @@ impl Transducer {
         if let ValueType::Tensor { shape, .. } = join.outputs()[0].dtype() {
             if let Some(d) = shape.last().filter(|d| **d > 0) {
                 if *d as usize != tokens.len() {
-                    bail!(
+                    return Err(error::model(format!(
                         "词表不匹配: joiner 输出 {d} 维, tokens.txt {} 行 ({tokens_path})",
                         tokens.len()
-                    );
+                    )));
                 }
             }
         }
         if vocab != tokens.len() {
-            bail!(
+            return Err(error::model(format!(
                 "词表不匹配: decoder 元数据 vocab_size={vocab}, tokens.txt {} 行",
                 tokens.len()
-            );
+            )));
         }
         let mut ban = vec![false; tokens.len()];
         for &i in tokens.special_ids() {
@@ -290,12 +296,12 @@ impl Transducer {
         blank_bonus: f32,
     ) -> Result<Vec<DecodedToken>> {
         if enc.len() != frames * enc_dim {
-            bail!(
+            return Err(error::model(format!(
                 "encoder 输出长度 {} 与 {}×{} 不符",
                 enc.len(),
                 frames,
                 enc_dim
-            );
+            )));
         }
         let use_ctx = ctx.is_some() && lam > 0.0;
         let mut hyp: Vec<i64> = vec![0; self.context_size];
@@ -568,7 +574,11 @@ pub fn model_file(dir: &Path, stem: &str, exts: &[&str]) -> Result<std::path::Pa
         return Ok(exact);
     }
     let mut best: Option<std::path::PathBuf> = None;
-    for entry in std::fs::read_dir(dir).with_context(|| format!("read dir {}", dir.display()))? {
+    // 目录读不了与下面「目录里找不到 onnx」是同一类事故（模型不可用），
+    // 统一归 Model，宿主只需一个「重新部署模型」的提示。
+    for entry in std::fs::read_dir(dir)
+        .map_err(|e| error::model(format!("模型目录不可读 {}: {e}", dir.display())))?
+    {
         let path = entry?.path();
         let name = path
             .file_name()
@@ -592,5 +602,5 @@ pub fn model_file(dir: &Path, stem: &str, exts: &[&str]) -> Result<std::path::Pa
             }
         });
     }
-    best.with_context(|| format!("找不到 {stem}*.onnx in {}", dir.display()))
+    best.ok_or_else(|| error::model(format!("找不到 {stem}*.onnx in {}", dir.display())))
 }

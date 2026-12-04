@@ -1,11 +1,16 @@
 pub mod ctx;
 pub mod device;
 pub mod encoder;
+pub mod error;
 pub mod fbank;
 pub mod srt;
 pub mod stream;
 pub mod transducer;
 pub mod wav;
+
+pub use error::{
+    XasrError, CODE_AUDIO, CODE_CANCELED, CODE_IO, CODE_MODEL, CODE_OK, CODE_OTHER, CODE_RUNTIME,
+};
 
 pub use xasr_kernels::xasr_op_domain;
 

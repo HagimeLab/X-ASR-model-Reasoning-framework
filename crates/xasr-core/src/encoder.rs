@@ -2,12 +2,23 @@
 //! 关键约束（来自 2026-11-14 实测）：pl 必须自己维护、每步 += decode_chunk_len，
 //! 不能用模型返回的 new_processed_lens 递推（它只 +8，会让时间轴错位一半）。
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use ort::session::{Session, SessionInputValue};
 use ort::value::{TensorRef, ValueType};
 
+/// ORT 运行时错误（builder 配置、推理调用失败）→ `XasrError::Runtime`。
+///
+/// 以前这里用 `anyhow!(e.to_string())`，把 `ort::Error` 的结构（错误码、是哪个
+/// API 失败的）全压成文本，宿主只能看字符串。现在保留分类，文本只用于日志。
 pub fn oe<E: std::fmt::Display>(e: E) -> anyhow::Error {
-    anyhow::anyhow!(e.to_string())
+    crate::error::runtime(e)
+}
+
+/// 模型加载错误（文件缺失、算子域未注册、图不合法）→ `XasrError::Model`。
+/// 与 [`oe`] 分开，是因为这两种事故宿主处置不同：模型问题要引导重新部署，
+/// 运行时异常才值得重试。
+pub fn oe_model<E: std::fmt::Display>(e: E) -> anyhow::Error {
+    crate::error::model(e)
 }
 
 pub fn open_session(
@@ -69,7 +80,7 @@ pub fn open_session_profiled(
         // 融合模型用到 com.xasr 自定义算子域，profiling 会话同样要注册，否则加载失败。
         .with_operators(crate::xasr_op_domain().map_err(oe)?)
         .map_err(oe)?;
-    builder.commit_from_file(path).map_err(oe)
+    builder.commit_from_file(path).map_err(oe_model)
 }
 
 /// 带设备档位的会话：低端机可关掉线程自旋，少抢 CPU；高端机保持自旋降延迟。
@@ -143,7 +154,7 @@ pub fn open_session_tuned_pool(
                 .map_err(oe)?;
         }
     }
-    let session = builder.commit_from_file(path).map_err(oe)?;
+    let session = builder.commit_from_file(path).map_err(oe_model)?;
     Ok(session)
 }
 
@@ -186,7 +197,7 @@ impl StreamingEncoder {
             }
             let shape = match outlet.dtype() {
                 ValueType::Tensor { shape, .. } => shape,
-                _ => bail!("encoder 输入 {name} 不是 tensor"),
+                _ => return Err(oe_model(format!("encoder 输入 {name} 不是 tensor"))),
             };
             let shape: Vec<i64> = shape.iter().map(|d| if *d < 0 { 1 } else { *d }).collect();
             let len: i64 = shape.iter().product();
@@ -197,7 +208,9 @@ impl StreamingEncoder {
             });
         }
         if slots.is_empty() {
-            bail!("encoder 没有状态输入，模型可能不是 streaming 导出");
+            return Err(oe_model(
+                "encoder 没有状态输入，模型可能不是 streaming 导出",
+            ));
         }
 
         let mut enc_dim = 512usize;
@@ -281,7 +294,7 @@ impl StreamingEncoder {
         let (shape, data) = outputs[0].try_extract_tensor::<f32>().map_err(oe)?;
         let dims: Vec<i64> = shape.iter().copied().collect();
         if dims.len() != 3 || dims[0] != 1 || dims[2] as usize != self.enc_dim {
-            bail!("encoder_out 形状异常: {dims:?}");
+            return Err(oe_model(format!("encoder_out 形状异常: {dims:?}")));
         }
         let enc = data.to_vec();
 

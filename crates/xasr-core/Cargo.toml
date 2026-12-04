@@ -9,6 +9,7 @@ description.workspace = true
 [dependencies]
 ort.workspace = true
 anyhow.workspace = true
+thiserror.workspace = true
 realfft.workspace = true
 hound.workspace = true
 xasr-kernels = { path = "../xasr-kernels", default-features = false }

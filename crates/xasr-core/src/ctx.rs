@@ -3,7 +3,8 @@
 //! 联合打分在 softmax 之前并入：score(k) = log P_am(k|enc,hist) + lam * (log P_ctx(k|hist) - base)
 //! 这不是首遍识别后的文本重写，而是逐帧改变 argmax。
 
-use anyhow::{bail, Context, Result};
+use crate::error;
+use anyhow::Result;
 use std::path::Path;
 
 const MAGIC: &[u8; 4] = b"XNG1";
@@ -61,12 +62,13 @@ fn lookup_u64(keys: &[u64], vals: &[f32], k: u64) -> Option<f32> {
 
 impl CtxNgram {
     pub fn load(path: &Path, latin_ids: &[i32], en_lift: f32) -> Result<Self> {
-        let buf = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+        let buf =
+            std::fs::read(path).map_err(|e| error::io(format!("read {}: {e}", path.display())))?;
         if buf.len() < 16 || &buf[0..4] != MAGIC {
-            bail!(
+            return Err(error::model(format!(
                 "{}: 不是 XNG1 格式（先跑 tools/export_ctx_ngram.py）",
                 path.display()
-            );
+            )));
         }
         let mut off = 4usize;
         let vocab_size = read_u32(&buf, &mut off) as i32;
@@ -94,7 +96,7 @@ impl CtxNgram {
             tri_vals.push(read_f32(&buf, &mut off));
         }
         if bi_keys.is_empty() {
-            bail!("ctx ngram 的 bigram 表为空，需要重训");
+            return Err(error::model("ctx ngram 的 bigram 表为空，需要重训"));
         }
         let unk = L016 + (1.0 / uni_total.max(1.0)).ln();
         Ok(Self {

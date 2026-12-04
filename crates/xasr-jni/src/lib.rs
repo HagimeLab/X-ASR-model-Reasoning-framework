@@ -19,7 +19,12 @@
 //! static native String finish(long handle);
 //! static native void reset(long handle);
 //! static native void destroy(long handle);
+//! static native int  lastErrorCode();   // 最近一次调用的错误码
 //! ```
+//!
+//! 错误码（只增不改，按值 switch）：`0` 成功、`1` 模型、`2` 音频格式、
+//! `3` ORT 运行时、`4` 调用方取消、`5` IO、`9` 未分类。
+//! 返回空串 / `0` / `[]` 时先读 `lastErrorCode()` 再决定处置——不要匹配错误文本。
 //!
 //! 下面的 `imp_*` 是实现体；对外的 `Java_<pkg>_<Class>_<method>` 壳子由
 //! `build.rs` 生成后 `include!` 进来（见文件末尾）。
@@ -38,11 +43,12 @@ use jni::objects::JFloatArray;
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Once;
 
 use xasr_core::device::{self, PinPlan};
 use xasr_core::encoder::{open_session_tuned, EpKind, StreamingEncoder};
+use xasr_core::error::XasrError;
 use xasr_core::stream::StreamSession;
 use xasr_core::transducer::{model_file, Transducer};
 
@@ -57,6 +63,21 @@ static ORT_ENV: once_cell::sync::OnceCell<ort::environment::Environment> =
 static PIN_ENABLED: AtomicBool = AtomicBool::new(false);
 /// create 时算好的识别期调用线程钉核目标；None = 不钉。
 static SELF_PIN: once_cell::sync::OnceCell<Option<Vec<usize>>> = once_cell::sync::OnceCell::new();
+
+/// 最近一次调用的错误码（0 = 成功）。Java 侧用 `lastErrorCode()` 取，
+/// 避免解析返回字符串来判定故障类型。
+static LAST_ERR: AtomicI32 = AtomicI32::new(0);
+
+/// 记录失败并返回码；成功路径统一 `clear_err()`。
+fn note_err(e: &anyhow::Error) -> i32 {
+    let code = XasrError::classify(e).code();
+    LAST_ERR.store(code, Ordering::Relaxed);
+    code
+}
+
+fn clear_err() {
+    LAST_ERR.store(0, Ordering::Relaxed);
+}
 
 /// 识别期间把调用线程钉到大核（fbank / decoder / joiner 都跑在调用线程上）。
 /// 未启用、无可钉对象或系统不支持时返回 None（不报错，识别照常进行）。
@@ -108,11 +129,21 @@ pub(crate) extern "system" fn imp_init_ort(
 ) -> jstring {
     let path: String = match env.get_string(&lib_path) {
         Ok(v) => v.into(),
-        Err(e) => return jstr(&mut env, format!("ERR get_string: {e}")),
+        Err(e) => {
+            LAST_ERR.store(xasr_core::error::CODE_OTHER, Ordering::Relaxed);
+            return jstr(&mut env, format!("ERR get_string: {e}"));
+        }
     };
     match ensure_env(&path) {
-        Ok(_) => jstr(&mut env, "ok".into()),
-        Err(e) => jstr(&mut env, format!("ERR {e}")),
+        Ok(_) => {
+            clear_err();
+            jstr(&mut env, "ok".into())
+        }
+        Err(e) => {
+            // ORT 动态库加载/环境构建失败，属运行时资源问题。
+            LAST_ERR.store(xasr_core::error::CODE_RUNTIME, Ordering::Relaxed);
+            jstr(&mut env, format!("ERR {e}"))
+        }
     }
 }
 
@@ -127,17 +158,24 @@ pub(crate) extern "system" fn imp_create(
 ) -> jlong {
     let dir: String = match env.get_string(&model_dir) {
         Ok(v) => v.into(),
-        Err(_) => return 0,
+        Err(_) => {
+            LAST_ERR.store(xasr_core::error::CODE_OTHER, Ordering::Relaxed);
+            return 0;
+        }
     };
     let lib: String = match env.get_string(&ort_lib) {
         Ok(v) => v.into(),
-        Err(_) => return 0,
+        Err(_) => {
+            LAST_ERR.store(xasr_core::error::CODE_OTHER, Ordering::Relaxed);
+            return 0;
+        }
     };
 
     let env_ref = match ensure_env(&lib) {
         Ok(e) => e,
         Err(e) => {
             log_err(&format!("ORT init failed: {e}"));
+            LAST_ERR.store(xasr_core::error::CODE_RUNTIME, Ordering::Relaxed);
             return 0;
         }
     };
@@ -197,9 +235,13 @@ pub(crate) extern "system" fn imp_create(
     let _ = SELF_PIN.set(pin_plan.cpus().map(|c| c.to_vec()));
 
     match result {
-        Ok(s) => Box::into_raw(Box::new(s)) as jlong,
+        Ok(s) => {
+            clear_err();
+            Box::into_raw(Box::new(s)) as jlong
+        }
         Err(e) => {
             log_err(&format!("create failed: {e}"));
+            note_err(&e);
             0
         }
     }
@@ -227,9 +269,13 @@ pub(crate) extern "system" fn imp_feed(
 
     let _pin = self_pin_guard();
     match session.sess.feed(&buf) {
-        Ok(text) => jstr(&mut env, text),
+        Ok(text) => {
+            clear_err();
+            jstr(&mut env, text)
+        }
         Err(e) => {
             log_err(&format!("feed failed: {e}"));
+            note_err(&e);
             jstr(&mut env, String::new())
         }
     }
@@ -255,9 +301,13 @@ pub(crate) extern "system" fn imp_finish(
     let session = unsafe { &mut *(handle as *mut Session) };
     let _pin = self_pin_guard();
     match session.sess.finish() {
-        Ok(text) => jstr(&mut env, text),
+        Ok(text) => {
+            clear_err();
+            jstr(&mut env, text)
+        }
         Err(e) => {
             log_err(&format!("finish failed: {e}"));
+            note_err(&e);
             jstr(&mut env, String::new())
         }
     }
@@ -328,15 +378,19 @@ pub(crate) extern "system" fn imp_build_track_cb(
                 ));
             }
             out.push(']');
+            clear_err();
             jstr(&mut env, out)
         }
         Err(e) => {
             if e.downcast_ref::<xasr_core::stream::TrackCanceled>()
                 .is_some()
             {
+                // 取消不是故障：码要给调用方，但日志不记 error。
+                LAST_ERR.store(xasr_core::error::CODE_CANCELED, Ordering::Relaxed);
                 return jstr(&mut env, "[]".into());
             }
             log_err(&format!("buildTrackCb failed: {e}"));
+            note_err(&e);
             jstr(&mut env, "[]".into())
         }
     }
@@ -384,10 +438,12 @@ pub(crate) extern "system" fn imp_build_track(
                 ));
             }
             out.push(']');
+            clear_err();
             jstr(&mut env, out)
         }
         Err(e) => {
             log_err(&format!("buildTrack failed: {e}"));
+            note_err(&e);
             jstr(&mut env, "[]".into())
         }
     }
@@ -423,7 +479,13 @@ pub(crate) extern "system" fn imp_reset(_env: JNIEnv, _class: JClass, handle: jl
         return;
     }
     let session = unsafe { &mut *(handle as *mut Session) };
-    let _ = session.sess.reset();
+    match session.sess.reset() {
+        Ok(_) => clear_err(),
+        Err(e) => {
+            log_err(&format!("reset failed: {e}"));
+            note_err(&e);
+        }
+    }
 }
 
 pub(crate) extern "system" fn imp_destroy(_env: JNIEnv, _class: JClass, handle: jlong) {
@@ -432,6 +494,36 @@ pub(crate) extern "system" fn imp_destroy(_env: JNIEnv, _class: JClass, handle: 
     }
     unsafe {
         drop(Box::from_raw(handle as *mut Session));
+    }
+}
+
+/// 最近一次调用的错误码（0 = 成功）。与返回值配套使用：
+/// 返回空串/0/[] 时先读这个，再决定是提示换文件、重试还是静默。
+pub(crate) extern "system" fn imp_last_error_code(_env: JNIEnv, _class: JClass) -> jint {
+    LAST_ERR.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod error_code_tests {
+    use super::*;
+
+    #[test]
+    fn note_and_clear_roundtrip() {
+        clear_err();
+        assert_eq!(LAST_ERR.load(Ordering::Relaxed), xasr_core::error::CODE_OK);
+
+        let e = xasr_core::error::model("模型缺失");
+        assert_eq!(note_err(&e), xasr_core::error::CODE_MODEL);
+        assert_eq!(
+            LAST_ERR.load(Ordering::Relaxed),
+            xasr_core::error::CODE_MODEL
+        );
+
+        let c = anyhow::Error::new(xasr_core::stream::TrackCanceled);
+        assert_eq!(note_err(&c), xasr_core::error::CODE_CANCELED);
+
+        clear_err();
+        assert_eq!(LAST_ERR.load(Ordering::Relaxed), xasr_core::error::CODE_OK);
     }
 }
 

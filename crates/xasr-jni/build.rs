@@ -149,6 +149,12 @@ const EXPORTS: &[Export] = &[
         params: &[("handle", "sys::jlong")],
         ret: "()",
     },
+    // 最近一次调用失败的错误码（0 = 上次成功）。只增不改，调用方按值 switch。
+    Export {
+        name: "lastErrorCode",
+        params: &[],
+        ret: "sys::jint",
+    },
 ];
 
 fn main() {

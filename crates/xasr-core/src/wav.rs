@@ -1,18 +1,28 @@
-use anyhow::{bail, Context, Result};
+use crate::error;
+use anyhow::{Context, Result};
 
+#[derive(Debug)]
 pub struct Audio {
     pub sample_rate: u32,
     pub samples: Vec<f32>,
 }
 
 pub fn read_wav_16k_mono(path: &str) -> Result<Audio> {
-    let mut reader = hound::WavReader::open(path).with_context(|| format!("open wav {path}"))?;
+    // 打不开 = 文件系统问题（不存在/权限/不是 wav 容器），宿主该提示换文件而不是重试。
+    let mut reader =
+        hound::WavReader::open(path).map_err(|e| error::io(format!("open wav {path}: {e}")))?;
     let spec = reader.spec();
     if spec.channels != 1 {
-        bail!("只支持单声道，当前 {} 声道: {path}", spec.channels);
+        return Err(error::audio(format!(
+            "只支持单声道，当前 {} 声道: {path}",
+            spec.channels
+        )));
     }
     if spec.sample_rate != 16000 {
-        bail!("只支持 16k 采样率，当前 {}: {path}", spec.sample_rate);
+        return Err(error::audio(format!(
+            "只支持 16k 采样率，当前 {}: {path}",
+            spec.sample_rate
+        )));
     }
     let samples: Vec<f32> = match (spec.sample_format, spec.bits_per_sample) {
         (hound::SampleFormat::Float, 32) => reader
@@ -40,7 +50,11 @@ pub fn read_wav_16k_mono(path: &str) -> Result<Audio> {
                 .collect::<Result<Vec<_>, _>>()
                 .context("read i32 samples")?
         }
-        (fmt, bits) => bail!("不支持的 wav 格式: {fmt:?}/{bits}bit: {path}"),
+        (fmt, bits) => {
+            return Err(error::audio(format!(
+                "不支持的 wav 格式: {fmt:?}/{bits}bit: {path}"
+            )))
+        }
     };
     Ok(Audio {
         sample_rate: spec.sample_rate,
