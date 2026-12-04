@@ -19,6 +19,52 @@ Two delivery forms share the same `xasr-core`:
 | Desktop CLI | `xasr-cli` (`decode` / `stream` / `track`) | batching, offline video subtitles |
 | Android JNI | `libxasr_jni.so` + `XasrNative.java` | in-app subtitles, real-time progress bar |
 
+## Architecture
+
+![X-ASR three-layer architecture](docs/assets/architecture-layers.jpg)
+
+The system splits into three layers that couple only through the audio stream, control commands and
+intermediate tensors: upper layers never see kernel details, lower layers never see business semantics.
+
+| Layer | Components | Role and key parameters |
+|---|---|---|
+| Entry | `xasr-cli`, `xasr-jni` | Thin shells. CLI for batch recognition and benchmarking (~2.3 MB, peak ~300 MB); JNI for in-app subtitles (arm64, ~1.6 MB, ~275 MB resident). Argument parsing and session lifetime only — audio and control go straight down to core |
+| Core pipeline | `xasr-core` | Single-stream serial: fbank → stream session → encoder → decode. One `StreamSession` per audio stream, no multi-stream parallelism — on device, predictable latency and memory matter more than throughput |
+| Support | `device`, `xasr-kernels`, `ctx` | Three cross-cutting capabilities: thread pinning, fused custom ops, n-gram context bias |
+
+The pipeline runs four stages in order:
+
+1. **Audio & Fbank** — 16 kHz mono, 25 ms window / 10 ms hop, 80-dim frames, bit-exact against the
+   training-side front end; no resampling or interpolation shortcuts.
+2. **Stream session (`stream.rs`)** — a rolling audio window kept by base offset, so memory does not
+   grow with total duration; 1.6 s (40 frames) of continuous silence marks an endpoint, cutting the
+   utterance and emitting it.
+3. **Streaming encoder (`encoder.rs`)** — ONNX Runtime loaded dynamically, never linked statically;
+   inputs handed over as `TensorRef` so the fbank buffer is not copied again; 115 state tensors
+   totalling 3.96 MB are carried forward chunk by chunk at a 3840 ms stride.
+4. **Decode & output (`transducer` + `srt`)** — an adaptive-batch joiner scores several frames at
+   once and a 4096-entry cache absorbs repeated history prefixes; emits tokens plus character-level
+   timestamps and renders SRT directly.
+
+Three cross-cutting channels of the support layer:
+
+| Channel | Attached to | Effect |
+|---|---|---|
+| `device.rs` | Session thread pool | Thread count picked from `[3, 6]` per device and pinned to big cores to avoid migration jitter; steps down at 38 ℃ / 42 ℃ battery temperature, supplied by the host (Rust cannot read battery temperature) |
+| `xasr-kernels` | Encoder op registration | Six `com.xasr` fused op kinds registered into ORT, covering 65 nodes in the graph; encode 23% faster on desktop, output identical to the base package |
+| `ctx.rs` | Decode logits | XNG1 3-gram stupid backoff biasing joiner output — shallow fusion: graph untouched, model and lexicon replaceable independently |
+
+Three deliberate trade-offs:
+
+- **Single stream, not many** — predictable memory and latency; concurrency is left to multiple
+  processes or instances rather than in-framework stream scheduling.
+- **Copy-free where it pays** — encoder input is `TensorRef`; state-slot write-back is unavoidable at
+  0.093 ms per chunk (1.2% of a chunk), so no ping-pong double buffering was added — the benefit is
+  below the complexity.
+- **Fusion is an optional accelerator** — the base package uses standard ONNX ops only and runs on
+  any ORT 1.27; only the `combo` package needs the `swoosh` op set. Both produce identical results;
+  the base package stays as the fallback and reference path.
+
 ## Why it is fast
 
 The speed comes from the model export and graph work, not from rewriting the runtime in Rust
