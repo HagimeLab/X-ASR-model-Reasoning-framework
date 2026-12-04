@@ -12,6 +12,8 @@ C:/xasr-target/
 *.onnx.data
 # 例外：CI 用的最小测试图是 100 B 级、无权重，必须入库（见 tests/custom_ops.rs）
 !crates/xasr-core/tests/data/*.onnx
+# 例外：微内核基准用的空图（110 B，全动态形状），同样无权重
+!experiments/microkernel/data/*.onnx
 *.pt
 *.pth
 *.safetensors

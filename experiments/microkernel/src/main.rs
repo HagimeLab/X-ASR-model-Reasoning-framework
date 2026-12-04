@@ -28,7 +28,7 @@
 
 pub const M_MAX: usize = 64;
 pub const K_MAX: usize = 2560;
-pub const N_MAX: usize = 2560;
+pub const N_MAX: usize = 16384;
 const KG_MAX: usize = K_MAX / 4; // 640
 const NT_MAX: usize = N_MAX / 16; // 160
 
@@ -332,6 +332,117 @@ const SHAPES: [(usize, usize, usize); 7] = [
     (48, 512, 1024),
 ];
 
+/// 大 N 扫描：固定 M=48、K=512，把 N 从 512 推到 16384，
+/// 观察 GMAC/s 是否随 N 饱和（饱和 = 算力受限；掉头 = 带宽/缓存受限）。
+const SHAPES_BIG_N: [(usize, usize, usize); 5] = [
+    (48, 512, 512),
+    (48, 512, 2048),
+    (48, 512, 8192),
+    (48, 512, 16384),
+    (48, 2560, 16384),
+];
+
+/// M 扫描：固定 K=512、N=8192。算术强度 ≈ M（MAC / 读 B 的字节），
+/// M 越小越逼近纯带宽场景，用来定位 roofline 的带宽一侧。
+const SHAPES_M: [(usize, usize, usize); 6] = [
+    (1, 512, 8192),
+    (2, 512, 8192),
+    (4, 512, 8192),
+    (8, 512, 8192),
+    (24, 512, 8192),
+    (48, 512, 8192),
+];
+
+/// 纯顺序读带宽的测试缓冲（32 MiB，远超 A76 的 L3）。
+static mut BWMEM: [u8; 32 << 20] = [0; 32 << 20];
+
+/// 跑一次带预热的 GEMM 计时，返回 (best_ms, gmac, gmac_per_s)。
+#[cfg(target_arch = "aarch64")]
+unsafe fn bench_one(m: usize, k: usize, n: usize, iters: u32) -> (f64, f64, f64) {
+    let a = &A[..m * k];
+    pack_b(k, n, &BBUF[..k * n], &mut BP);
+    for _ in 0..2 {
+        for t in 0..n.div_ceil(16) {
+            neon::gemm_4x16(m, k, n, a, &BP, &mut C[..m * n], t);
+        }
+    }
+    let mut best = u64::MAX;
+    for _ in 0..iters {
+        let t0 = now_ns();
+        for t in 0..n.div_ceil(16) {
+            neon::gemm_4x16(m, k, n, a, &BP, &mut C[..m * n], t);
+        }
+        let dt = now_ns() - t0;
+        if dt < best {
+            best = dt;
+        }
+    }
+    // 让 C 的结果活到计时之外，防止整段被优化掉。
+    let mut ck: i64 = 0;
+    for i in 0..m * n {
+        ck = ck.wrapping_add(core::ptr::read_volatile(&C[i]) as i64);
+    }
+    if ck == i64::MIN {
+        emit("!");
+    }
+    let gmac = (m * k * n) as f64 / 1e9;
+    let ms = best as f64 / 1e6;
+    (ms, gmac, gmac / (ms / 1000.0))
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn emit_row(m: usize, k: usize, n: usize, iters: u32, r: (f64, f64, f64)) {
+    let (ms, gmac, rate) = r;
+    emit("   m");
+    emit_num(m as u64, 0);
+    emit(" k");
+    emit_num(k as u64, 0);
+    emit(" n");
+    emit_num(n as u64, 0);
+    emit("   ");
+    emit_num(iters as u64, 0);
+    emit("   ");
+    emit_f32(ms as f32, 3);
+    emit("   ");
+    emit_f32(gmac as f32, 3);
+    emit("   ");
+    emit_f32(rate as f32, 1);
+    emit("\n");
+}
+
+/// 单线程顺序读 32 MiB，测 DRAM 读带宽（GB/s = byte/ns）。
+#[cfg(target_arch = "aarch64")]
+unsafe fn bench_bw() {
+    let len = BWMEM.len();
+    let p = BWMEM.as_mut_ptr();
+    for i in 0..len {
+        core::ptr::write_volatile(p.add(i), (i as u8) | 1);
+    }
+    let mut best = u64::MAX;
+    let mut ck: u64 = 0;
+    for _ in 0..5 {
+        let t0 = now_ns();
+        let mut s: u64 = 0;
+        let q = BWMEM.as_ptr() as *const u64;
+        let nq = len / 8;
+        let mut i = 0usize;
+        while i < nq {
+            s = s.wrapping_add(core::ptr::read_volatile(q.add(i)));
+            i += 1;
+        }
+        let dt = now_ns() - t0;
+        ck = ck.wrapping_add(s);
+        if dt < best {
+            best = dt;
+        }
+    }
+    emit("mem read bw      ");
+    emit_f32((len as f64 / best as f64) as f32, 1);
+    emit(" GB/s  (32 MiB 顺序读, ck=");
+    emit_num(ck & 0xffff, 0);
+    emit(")\n");
+}
+
 unsafe fn run_all() {
     emit("\n== xkernel: int8 GEMM (dotprod) micro-benchmark ==\n");
     fill(0x5EED_C0DE_1234_5678);
@@ -497,6 +608,22 @@ unsafe fn run_all() {
         emit(" ms  -> ");
         emit_f32((sum_mac / (sum_ms / 1000.0)) as f32, 1);
         emit(" GMAC/s\n");
+
+        emit("\n-- 大 N 扫描 (M=48) --\n");
+        for &(m, k, n) in SHAPES_BIG_N.iter() {
+            let iters = if n >= 8192 { 5 } else { 10 };
+            emit_row(m, k, n, iters, bench_one(m, k, n, iters));
+        }
+
+        emit("\n-- M 扫描 (K=512, N=8192) --\n");
+        for &(m, k, n) in SHAPES_M.iter() {
+            let iters = if m <= 2 { 20 } else { 10 };
+            emit_row(m, k, n, iters, bench_one(m, k, n, iters));
+        }
+
+        emit("\n-- 内存带宽 --\n");
+        bench_bw();
+
         emit("(参照：combo 包 6.61 GMAC/chunk，M600 Pro 端到端 410 ms/chunk)\n");
     }
 }
