@@ -233,6 +233,11 @@ impl StreamSession {
         out.push((t0, t1.max(t0 + 0.2), text));
     }
 
+    /// 当前句起点在 token 序列里的下标；端点切句时前进，可用来检测“上一句已定稿”。
+    pub fn utterance_start(&self) -> usize {
+        self.utt_start
+    }
+
     pub fn current_text(&self) -> String {
         let ids: Vec<i32> = self.state.tokens[self.utt_start..]
             .iter()

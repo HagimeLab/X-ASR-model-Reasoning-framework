@@ -48,12 +48,13 @@ const USAGE: &str = "\
 xasr-cli — X-ASR（Zipformer-Transducer）端侧离线语音识别 / 字幕
 
 用法:
-  xasr-cli <decode|stream|track> --models <dir> --wav <16k mono wav> [选项]
+  xasr-cli <decode|stream|track|firstpkt> --models <dir> --wav <16k mono wav> [选项]
 
 子命令:
   decode    整段识别：fbank → encoder → greedy → 文本 / SRT
   stream   模拟流式喂音频（0.13s 一片），用于观察中间结果
   track     整轨字幕：切句 + 进度回调，与 Android JNI 的 buildTrackCb 同一条路径
+  firstpkt  首包延迟：按 0.13s 逐片喂，报「首字上屏」与「首句定稿」时刻
 
 必填:
   --models <dir>        模型目录，需含 encoder.onnx / decoder.onnx / joiner.onnx / tokens.txt
@@ -217,7 +218,7 @@ fn ort_error_hint(path: &Path) -> String {
 fn parse_args() -> Args {
     let mut it = std::env::args().skip(1);
     let cmd = match it.next().as_deref() {
-        Some(c @ ("decode" | "stream" | "track")) => c.to_string(),
+        Some(c @ ("decode" | "stream" | "track" | "firstpkt")) => c.to_string(),
         Some("-h" | "--help" | "help") => help(),
         Some("-V" | "--version") => {
             println!("xasr-cli {}", env!("CARGO_PKG_VERSION"));
@@ -571,6 +572,86 @@ fn main() -> Result<()> {
             println!("updates     {}", updates);
             println!("tokens      {}", sess.all_tokens().len());
             println!("text        {final_text}");
+        }
+        return Ok(());
+    }
+
+    if args.cmd == "firstpkt" {
+        // 首包延迟：按 build_track_cb 同款 0.13s 喂片，报两个口径——
+        // first_text = 第一个非空中间结果（首字上屏，冷启动含模型加载）；
+        // first_seg  = 第一句被端点切句定稿（首行字幕落定）。
+        let audio = read_wav_16k_mono(args.wav.to_str().unwrap())?;
+        let mut samples = audio.samples;
+        if let Some(limit) = args.limit_seconds {
+            let n = (limit * 16000.0) as usize;
+            if samples.len() > n {
+                samples.truncate(n);
+            }
+        }
+        let audio_sec = samples.len() as f64 / 16000.0;
+        let mut sess = xasr_core::stream::StreamSession::new(encoder, transducer)?;
+        let t1 = Instant::now();
+        let mut pos = 0usize;
+        let mut first_text: Option<(f64, String)> = None;
+        let mut first_line: Option<(f64, String)> = None;
+        let mut first_seg: Option<(f64, String)> = None;
+        let mut last_utt = 0usize;
+        let mut last_text = String::new();
+        const FEED: usize = 2080; // 130 ms，与 build_track_cb 一致
+        while pos < samples.len() {
+            let end = (pos + FEED).min(samples.len());
+            let text = sess.feed(&samples[pos..end])?;
+            pos = end;
+            let ms = t1.elapsed().as_secs_f64() * 1000.0;
+            if first_text.is_none() && !text.trim().is_empty() {
+                first_text = Some((ms, text.clone()));
+            }
+            let utt = sess.utterance_start();
+            // 首行口径与 track 一致：累计满 18 个非空白字符即可切一行上屏。
+            let chars = text.chars().filter(|c| !c.is_whitespace()).count();
+            if first_line.is_none() && !text.trim().is_empty() && (chars >= 18 || utt > last_utt) {
+                first_line = Some((ms, text.clone()));
+            }
+            if first_seg.is_none() && utt > last_utt && !last_text.trim().is_empty() {
+                first_seg = Some((ms, last_text.clone()));
+            }
+            last_utt = utt;
+            last_text = text;
+        }
+        let tail = sess.finish()?;
+        let ms = t1.elapsed().as_secs_f64() * 1000.0;
+        if first_seg.is_none() {
+            if !tail.trim().is_empty() {
+                first_seg = Some((ms, tail.clone()));
+            } else if !last_text.trim().is_empty() {
+                first_seg = Some((ms, last_text.clone()));
+            }
+        }
+        if !args.quiet {
+            println!("cmd         firstpkt (feed {:.0} ms)", FEED as f64 / 16.0);
+            println!("audio       {:.2}s", audio_sec);
+            println!("load        {:.0}ms", load_ms);
+            match &first_text {
+                Some((ms, t)) => {
+                    println!("first_text  {:.0}ms warm / {:.0}ms cold", ms, load_ms + ms);
+                    println!("first_text# {t}");
+                }
+                None => println!("first_text  none"),
+            }
+            match &first_line {
+                Some((ms, t)) => {
+                    println!("first_line  {:.0}ms warm / {:.0}ms cold", ms, load_ms + ms);
+                    println!("first_line# {t}");
+                }
+                None => println!("first_line  none"),
+            }
+            match &first_seg {
+                Some((ms, t)) => {
+                    println!("first_seg   {:.0}ms warm / {:.0}ms cold", ms, load_ms + ms);
+                    println!("first_seg#  {t}");
+                }
+                None => println!("first_seg   none"),
+            }
         }
         return Ok(());
     }
